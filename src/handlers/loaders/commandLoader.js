@@ -222,18 +222,59 @@ function validateCommands(commands) {
 }
 
 function prepareCommandsForRegistration(commands) {
-    if (commands.length >= COMMAND_COUNT_WARN_THRESHOLD) {
-        logger.warn(`Command count (${commands.length}) is near Discord's ${MAX_COMMANDS} global command limit`);
+    // These management commands are registered per guild so they do not consume global slots.
+    const globalCommands = commands.filter(command =>
+        !['verify-auto-setup', 'webverify-dashboard'].includes(command.name)
+    );
+
+    if (globalCommands.length >= COMMAND_COUNT_WARN_THRESHOLD) {
+        logger.warn(`Command count (${globalCommands.length}) is near Discord's ${MAX_COMMANDS} global command limit`);
     }
 
-    if (commands.length <= MAX_COMMANDS) {
-        return commands;
+    if (globalCommands.length <= MAX_COMMANDS) {
+        return globalCommands;
     }
 
-    logger.warn(`Command count (${commands.length}) exceeds Discord limit (${MAX_COMMANDS}), truncating...`);
-    const truncated = commands.slice(0, MAX_COMMANDS);
-    logger.info(`Truncated to ${truncated.length} commands for registration`);
+    logger.warn(`Command count (${globalCommands.length}) exceeds Discord limit (${MAX_COMMANDS}), truncating...`);
+    const truncated = globalCommands.slice(0, MAX_COMMANDS);
+    logger.info(`Truncated to ${truncated.length} global commands for registration`);
     return truncated;
+}
+
+async function registerGuildVerificationCommands(client, clientId) {
+    const commandNames = ['verify-auto-setup', 'webverify-dashboard'];
+    const commands = commandNames
+        .map(name => client.commands.get(name))
+        .filter(command => command?.data?.toJSON);
+
+    if (commands.length === 0) return;
+
+    if (!client.isReady()) {
+        await new Promise(resolve => client.once('clientReady', resolve));
+    }
+
+    for (const guild of client.guilds.cache.values()) {
+        const route = `/applications/${clientId}/guilds/${guild.id}/commands`;
+        try {
+            const registered = await client.rest.get(route);
+            const existing = Array.isArray(registered) ? registered : [];
+
+            for (const command of commands) {
+                const payload = command.data.toJSON();
+                const match = existing.find(item => item.name === payload.name);
+
+                if (match?.id) {
+                    await client.rest.patch(`${route}/${match.id}`, { body: payload });
+                } else {
+                    await client.rest.post(route, { body: payload });
+                }
+            }
+
+            logger.info(`Registered web verification management commands in guild ${guild.id}`);
+        } catch (error) {
+            logger.warn(`Could not register web verification commands in guild ${guild.id}:`, error.message);
+        }
+    }
 }
 
 async function registerGlobalCommands(client, clientId, commands, totalSubcommands) {
@@ -269,6 +310,7 @@ export async function registerCommands(client, options = {}) {
     try {
         const { commands, totalSubcommands } = collectCommandPayloads(client);
         await registerGlobalCommands(client, clientId, commands, totalSubcommands);
+        await registerGuildVerificationCommands(client, clientId);
     } catch (error) {
         logger.error('Error registering commands:', error);
         throw error;
