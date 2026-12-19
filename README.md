@@ -81,7 +81,7 @@ The web backend validates each Turnstile token with Cloudflare Siteverify and ch
 
 1. In the Discord Developer Portal, enable the **Server Members Intent** for the bot. BoberBot already requests the Guild Members intent in code.
 2. Invite or configure the bot with **Manage Roles** and **Manage Channels**.
-3. Move the BoberBot role above the `Verified` and `Unverified` roles.
+3. Move the BoberBot role above the `Verified` and `Unverified` roles. The Verified role must be a normal member role without Administrator, server-management, role-management, or moderation permissions.
 4. Make sure the hosting deployment keeps its `data/` directory between restarts.
 5. Run `/verify-auto-setup` in the server with Manage Server permission.
 
