@@ -99,7 +99,7 @@ Default timings are a 60-minute link, a 5-minute code, five code attempts, and a
 
 New and existing unverified members receive a personal link. They complete Turnstile, receive a six-digit code by Discord DM, and enter it on the page. Only then does BoberBot assign `Verified` and remove `Unverified`. If DMs are closed, the `#verify` button can show the personal link, but the member still needs to allow Discord DMs to receive the code.
 
-Unverified channel access is restricted using channel permission overwrites. Server roles that independently grant channel access can affect Discord's permission resolution, so avoid assigning access-granting roles to unverified users before verification.
+Unverified channel access is restricted using channel permission overwrites, and the Unverified role itself is cleared of server permissions. On servers that use private, role-gated categories, administrators may also need to grant the Verified role access to the intended member categories. Other roles that independently grant channel access can affect Discord's permission resolution, so avoid assigning access-granting roles to unverified users before verification.
 
 ## Data and restarts
 
