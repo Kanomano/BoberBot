@@ -187,11 +187,47 @@ class TitanBot extends Client {
     });
 
     app.get('/', (req, res) => {
-      res.status(200).json({ 
-        message: 'TitanBot System Online',
-        version: pkg.version,
-        timestamp: new Date().toISOString()
-      });
+      res.status(200).type('html').send(`<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <meta name="description" content="BoberBot — bot Discord serwera BoberBuilders.">
+  <title>BoberBot | BoberBuilders</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: #edf2ff;
+      background: radial-gradient(ellipse at 50% 0%, #172b50 0, #0b1222 48%, #080d18 100%);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { text-align: center; }
+    h1 {
+      margin: 0;
+      font-size: clamp(42px, 8vw, 68px);
+      letter-spacing: -2px;
+    }
+    p {
+      margin: 14px 0 0;
+      color: #a7b5ce;
+      font-size: clamp(16px, 3vw, 19px);
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>BoberBot</h1>
+    <p>Bot Discord serwera BoberBuilders.</p>
+  </main>
+</body>
+</html>`);
     });
 
     const startServer = (port, attempt = 0) => {
