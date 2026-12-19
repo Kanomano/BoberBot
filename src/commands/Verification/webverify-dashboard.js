@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { buildVerificationAdminPanel } from './verify.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 
@@ -33,9 +33,22 @@ export default {
         });
       }
 
+      const dashboardUrl = new URL('/dashboard', process.env.VERIFY_PUBLIC_URL).toString();
+      const components = [
+        ...(dashboard.components || []),
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setLabel('Web Dashboard Setup')
+            .setStyle(ButtonStyle.Link)
+            .setURL(dashboardUrl)
+            .setEmoji('🌐'),
+        ),
+      ];
+
       return InteractionHelper.safeEditReply(interaction, {
         content: 'Here is the current BoberBot Web Verification dashboard.',
         ...dashboard,
+        components,
       });
     } catch (error) {
       return InteractionHelper.safeEditReply(interaction, {
