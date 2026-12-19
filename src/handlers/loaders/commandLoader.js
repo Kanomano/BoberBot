@@ -241,39 +241,47 @@ function prepareCommandsForRegistration(commands) {
     return truncated;
 }
 
-async function registerGuildVerificationCommands(client, clientId) {
+export async function registerGuildVerificationCommandsForGuild(client, guild, clientId = client.config?.bot?.clientId) {
+    if (!clientId || !guild?.id || !client?.rest) return false;
+
     const commandNames = ['verify-auto-setup', 'webverify-dashboard'];
     const commands = commandNames
         .map(name => client.commands.get(name))
         .filter(command => command?.data?.toJSON);
 
-    if (commands.length === 0) return;
+    if (commands.length === 0) return false;
 
+    const route = `/applications/${clientId}/guilds/${guild.id}/commands`;
+    try {
+        const registered = await client.rest.get(route);
+        const existing = Array.isArray(registered) ? registered : [];
+
+        for (const command of commands) {
+            const payload = command.data.toJSON();
+            const match = existing.find(item => item.name === payload.name);
+
+            if (match?.id) {
+                await client.rest.patch(`${route}/${match.id}`, { body: payload });
+            } else {
+                await client.rest.post(route, { body: payload });
+            }
+        }
+
+        logger.info(`Registered web verification management commands in guild ${guild.id}`);
+        return true;
+    } catch (error) {
+        logger.warn(`Could not register web verification commands in guild ${guild.id}:`, error.message);
+        return false;
+    }
+}
+
+async function registerGuildVerificationCommands(client, clientId) {
     if (!client.isReady()) {
         await new Promise(resolve => client.once('clientReady', resolve));
     }
 
     for (const guild of client.guilds.cache.values()) {
-        const route = `/applications/${clientId}/guilds/${guild.id}/commands`;
-        try {
-            const registered = await client.rest.get(route);
-            const existing = Array.isArray(registered) ? registered : [];
-
-            for (const command of commands) {
-                const payload = command.data.toJSON();
-                const match = existing.find(item => item.name === payload.name);
-
-                if (match?.id) {
-                    await client.rest.patch(`${route}/${match.id}`, { body: payload });
-                } else {
-                    await client.rest.post(route, { body: payload });
-                }
-            }
-
-            logger.info(`Registered web verification management commands in guild ${guild.id}`);
-        } catch (error) {
-            logger.warn(`Could not register web verification commands in guild ${guild.id}:`, error.message);
-        }
+        await registerGuildVerificationCommandsForGuild(client, guild, clientId);
     }
 }
 
