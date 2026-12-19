@@ -133,6 +133,19 @@ export default {
       const old = current.verification || {};
       const verifiedRole = await findOrCreateRole(guild, old.verifiedRoleId || old.roleId, 'Verified', 0x43b581);
       const unverifiedRole = await findOrCreateRole(guild, old.unverifiedRoleId, 'Unverified', 0x747f8d);
+      const unsafeVerifiedPermissions = [
+        PermissionFlagsBits.Administrator,
+        PermissionFlagsBits.ManageGuild,
+        PermissionFlagsBits.ManageRoles,
+        PermissionFlagsBits.ManageChannels,
+        PermissionFlagsBits.ManageWebhooks,
+        PermissionFlagsBits.BanMembers,
+        PermissionFlagsBits.KickMembers,
+        PermissionFlagsBits.ModerateMembers,
+      ].filter(permission => verifiedRole.permissions.has(permission));
+      if (unsafeVerifiedPermissions.length > 0) {
+        throw new Error('The Verified role has administrator or moderation permissions. Choose a normal member role without elevated permissions before continuing.');
+      }
       await unverifiedRole.setPermissions([], 'BoberBot Unverified role must not grant server permissions');
       const botTop = botMember.roles.highest.position;
       if (
