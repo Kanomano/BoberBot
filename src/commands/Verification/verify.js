@@ -1,35 +1,190 @@
-import { SlashCommandBuilder, MessageFlags } from 'discord.js';
-import { infoEmbed, successEmbed } from '../../utils/embeds.js';
-import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
-import { verifyUser } from '../../services/verificationService.js';
+import {
+  SlashCommandBuilder, PermissionFlagsBits, ChannelType, EmbedBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
+} from 'discord.js';
+import { getGuildConfig, setGuildConfig } from '../../services/config/guildConfig.js';
+import { getVerificationWebSettings, startVerificationMemberScan } from '../../services/webVerificationService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
+import { logger } from '../../utils/logger.js';
+
+function validateEnvironment() {
+  const required = ['VERIFY_PUBLIC_URL', 'TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'VERIFY_CODE_SECRET'];
+  const missing = required.filter(name => !process.env[name]?.trim());
+  if (missing.length) throw new Error('Missing environment variables: ' + missing.join(', ') + '. Add them in your hosting panel and restart the bot.');
+  if (process.env.VERIFY_CODE_SECRET.length < 32) throw new Error('VERIFY_CODE_SECRET must contain at least 32 characters.');
+  if (new URL(process.env.VERIFY_PUBLIC_URL).protocol !== 'https:') throw new Error('VERIFY_PUBLIC_URL must start with https://.');
+}
+
+async function findOrCreateRole(guild, existingId, name, color) {
+  let role = existingId ? guild.roles.cache.get(existingId) : null;
+  if (!role) role = guild.roles.cache.find(item => item.name.toLowerCase() === name.toLowerCase() && !item.managed);
+  if (!role) role = await guild.roles.create({
+    name, color, permissions: [], hoist: false, mentionable: false,
+    reason: 'BoberBot web verification setup',
+  });
+  return role;
+}
+
+function publicPanel() {
+  return {
+    embeds: [new EmbedBuilder()
+      .setColor(0x3978df)
+      .setTitle('🦫 Server Verification')
+      .setDescription([
+        'Welcome! To unlock the server, complete the secure web verification.',
+        '',
+        '1. Press **Start verification** below.',
+        '2. Complete the Cloudflare security check.',
+        '3. Enter the one-time code sent to your Discord direct messages.',
+        '',
+        'Your verified role will be assigned automatically.',
+      ].join('\n'))
+      .setFooter({ text: 'BoberBot secure verification' })],
+    components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('webverify_start').setLabel('Start verification').setStyle(ButtonStyle.Success).setEmoji('✅'),
+    )],
+  };
+}
+
+function adminPanel(guild, settings, scan, restrictions) {
+  const scanText = scan?.status === 'running'
+    ? 'Running · ' + scan.processed + ' processed'
+    : scan?.status === 'completed'
+      ? 'Completed · ' + scan.processed + ' processed'
+      : scan?.status === 'failed'
+        ? 'Failed · ' + (scan.error || 'see logs')
+        : 'Not started';
+  return {
+    embeds: [new EmbedBuilder()
+      .setColor(0x3978df)
+      .setTitle('BoberBot Verification · Admin')
+      .setDescription('Web verification is active for **' + guild.name + '**.')
+      .addFields(
+        { name: 'Link lifetime', value: settings.linkTtlMinutes + ' minutes', inline: true },
+        { name: 'Code lifetime', value: settings.codeTtlMinutes + ' minutes', inline: true },
+        { name: 'Code attempts', value: String(settings.maxCodeAttempts), inline: true },
+        { name: 'Member scan', value: scanText, inline: false },
+        { name: 'Last scan summary', value: scan ? 'Verified: ' + scan.verified + ' · Unverified: ' + scan.unverified + ' · DMs sent: ' + scan.dmsSent + ' · DMs failed: ' + scan.dmsFailed : 'No scan data yet', inline: false },
+        { name: 'Channel restrictions', value: restrictions.changed + ' updated · ' + restrictions.failed + ' failed', inline: false },
+      )
+      .setFooter({ text: 'Manage Server permission required for controls.' })],
+    components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('webverify_admin_settings').setLabel('Settings').setStyle(ButtonStyle.Primary).setEmoji('⚙️'),
+      new ButtonBuilder().setCustomId('webverify_admin_rescan').setLabel('Rescan members').setStyle(ButtonStyle.Secondary).setEmoji('👥'),
+      new ButtonBuilder().setCustomId('webverify_admin_resend').setLabel('Resend DMs').setStyle(ButtonStyle.Secondary).setEmoji('✉️'),
+      new ButtonBuilder().setCustomId('webverify_admin_stats').setLabel('Statistics').setStyle(ButtonStyle.Secondary).setEmoji('📊'),
+    )],
+  };
+}
+
+async function protectExistingChannels(guild, verifyChannel, unverifiedRole) {
+  let changed = 0;
+  let failed = 0;
+  for (const channel of guild.channels.cache.values()) {
+    if (channel.id === verifyChannel.id || !channel.permissionOverwrites?.edit) continue;
+    try {
+      await channel.permissionOverwrites.edit(unverifiedRole.id, { ViewChannel: false }, {
+        reason: 'BoberBot: only verified members can access this channel',
+      });
+      changed += 1;
+    } catch (error) {
+      failed += 1;
+      logger.warn('Could not protect channel from unverified members', {
+        guildId: guild.id, channelId: channel.id, error: error.message,
+      });
+    }
+  }
+  return { changed, failed };
+}
 
 export default {
-    data: new SlashCommandBuilder()
-        .setName('verify')
-        .setDescription('Verify yourself and gain access to the server'),
+  data: new SlashCommandBuilder()
+    .setName('verify-auto-setup')
+    .setDescription('Automatically set up BoberBot web verification')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
-    async execute(interaction, config, client) {
-        const guild = interaction.guild;
-
-        const result = await verifyUser(client, guild.id, interaction.user.id, {
-            source: 'command_self',
-            moderatorId: null
-        });
-
-        if (result.status === 'already_verified') {
-            return await InteractionHelper.safeReply(interaction, {
-                embeds: [infoEmbed('Already Verified', "You are already verified.")],
-                flags: MessageFlags.Ephemeral
-            });
-        }
-
-        await InteractionHelper.safeReply(interaction, {
-            embeds: [successEmbed(
-                "Verification Complete",
-                `You have been verified and given the **${result.roleName}** role! Welcome to the server! 🎉`
-            )],
-            flags: MessageFlags.Ephemeral
-        });
+  async execute(interaction, _guildConfig, client) {
+    if (!interaction.guild) {
+      return interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
     }
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      return interaction.reply({ content: 'You need Manage Server permission.', flags: MessageFlags.Ephemeral });
+    }
+
+    await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
+    try {
+      validateEnvironment();
+      const guild = interaction.guild;
+      const botMember = guild.members.me;
+      if (!botMember?.permissions.has(PermissionFlagsBits.ManageRoles) || !botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        throw new Error('I need Manage Roles and Manage Channels permissions.');
+      }
+
+      const current = await getGuildConfig(client, guild.id);
+      const old = current.verification || {};
+      const verifiedRole = await findOrCreateRole(guild, old.verifiedRoleId || old.roleId, 'Verified', 0x43b581);
+      const unverifiedRole = await findOrCreateRole(guild, old.unverifiedRoleId, 'Unverified', 0x747f8d);
+      const botTop = botMember.roles.highest.position;
+      if (verifiedRole.managed || unverifiedRole.managed || verifiedRole.position >= botTop || unverifiedRole.position >= botTop) {
+        throw new Error('Move the BoberBot role above the Verified and Unverified roles, then run setup again.');
+      }
+
+      let channel = old.channelId ? guild.channels.cache.get(old.channelId) : null;
+      if (channel?.type !== ChannelType.GuildText) channel = null;
+      if (!channel) channel = guild.channels.cache.find(item => item.type === ChannelType.GuildText && item.name === 'verify');
+      if (!channel) {
+        channel = await guild.channels.create({
+          name: 'verify',
+          type: ChannelType.GuildText,
+          topic: 'Complete BoberBot web verification to access the server.',
+          permissionOverwrites: [
+            { id: guild.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] },
+            { id: unverifiedRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] },
+            { id: verifiedRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] },
+          ],
+          reason: 'BoberBot web verification setup',
+        });
+      } else {
+        await channel.permissionOverwrites.edit(guild.id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false });
+        await channel.permissionOverwrites.edit(unverifiedRole.id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false });
+      }
+
+      const restrictions = await protectExistingChannels(guild, channel, unverifiedRole);
+      current.verification = {
+        ...old,
+        enabled: true,
+        mode: 'web',
+        channelId: channel.id,
+        messageId: null,
+        roleId: verifiedRole.id,
+        verifiedRoleId: verifiedRole.id,
+        unverifiedRoleId: unverifiedRole.id,
+        autoVerify: { ...(old.autoVerify || {}), enabled: false },
+        web: { ...getVerificationWebSettings(current), enabled: true },
+      };
+      await setGuildConfig(client, guild.id, current);
+
+      let panelMessage = old.messageId ? await channel.messages.fetch(old.messageId).catch(() => null) : null;
+      if (panelMessage) await panelMessage.edit(publicPanel());
+      else panelMessage = await channel.send(publicPanel());
+
+      current.verification.messageId = panelMessage.id;
+      await setGuildConfig(client, guild.id, current);
+
+      const scan = await startVerificationMemberScan(client, guild);
+      const scanState = scan.state || await client.db.get('webverify:scan:' + guild.id, null);
+      await InteractionHelper.safeEditReply(interaction, {
+        content: scan.started
+          ? 'Verification configured. The existing-member scan is running in the background.'
+          : 'Verification configured. A member scan is already running.',
+        ...adminPanel(guild, getVerificationWebSettings(current), scanState, restrictions),
+      });
+    } catch (error) {
+      logger.error('verify-auto-setup failed', { guildId: interaction.guild.id, userId: interaction.user.id, error: error.message });
+      await InteractionHelper.safeEditReply(interaction, {
+        content: 'Setup could not be completed: ' + String(error.message || error).slice(0, 1200),
+        components: [],
+      });
+    }
+  },
 };
