@@ -187,7 +187,7 @@ function getSession(req) {
 }
 
 function setSessionCookie(res, sessionId) {
-  res.setHeader('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(sessionId) + '; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=' + Math.floor(SESSION_TTL_MS / 1000));
+  res.append('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(sessionId) + '; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=' + Math.floor(SESSION_TTL_MS / 1000));
 }
 
 function clearSessionCookie(res) {
@@ -296,7 +296,7 @@ export function createDashboardRouter(client) {
 
       if (!Array.isArray(guilds)) throw new Error('Discord returned an invalid guild list.');
 
-      await client.guilds.fetch().catch(() => null);
+      if (!client.isReady()) throw new Error('BoberBot is not connected to Discord yet.');
       const eligibleGuilds = guilds
         .filter(hasGuildAdminPermission)
         .filter(guild => client.guilds.cache.has(guild.id))
