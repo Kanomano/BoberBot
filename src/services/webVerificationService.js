@@ -440,6 +440,9 @@ async function runMemberScan(client, guild, state) {
       try {
         if (!member.user.bot) {
           if (member.roles.cache.has(verifiedRoleId)) {
+            if (member.roles.cache.has(unverifiedRoleId)) {
+              await member.roles.remove(unverifiedRoleId, 'BoberBot scan: member already has Verified role');
+            }
             state.verified += 1;
           } else {
             if (!state.resendOnly && !member.roles.cache.has(unverifiedRoleId)) {
