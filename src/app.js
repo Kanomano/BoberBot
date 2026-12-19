@@ -17,6 +17,7 @@ import { initializeMusic } from './services/music/riffySetup.js';
 import { shutdownMusic } from './services/music/playerHandler.js';
 import pkg from '../package.json' with { type: 'json' };
 import createVerificationRouter from './web/verification.js';
+import createDashboardRouter from './web/dashboard.js';
 
 class TitanBot extends Client {
   constructor() {
@@ -96,6 +97,7 @@ class TitanBot extends Client {
 
   startWebServer() {
     const app = express();
+    app.use(createDashboardRouter(this));
     app.use(createVerificationRouter(this));
     const configuredPort = Number(process.env.SERVER_PORT || process.env.PORT || this.config.api?.port || 3000);
     const maxPortRetryAttempts = Number(process.env.PORT_RETRY_ATTEMPTS || 5);
