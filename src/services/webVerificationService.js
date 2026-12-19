@@ -460,7 +460,7 @@ async function runMemberScan(client, guild, state) {
                       'Open your personal verification link:',
                       session.url,
                       'The link expires in ' + settings.linkTtlMinutes + ' minutes. Complete the Cloudflare check and then enter the code sent to you in Discord.',
-                    ].join('\\n'),
+                    ].join('\n'),
                     allowedMentions: { parse: [] },
                   });
                   state.dmsSent += 1;
