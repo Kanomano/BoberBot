@@ -162,6 +162,36 @@ async function startScan(interaction, client, resendOnly) {
   });
 }
 
+async function resetVerificationDmsAndResend(interaction, client) {
+  if (!isAdmin(interaction)) {
+    return interaction.reply({ content: 'Manage Server permission is required.', flags: MessageFlags.Ephemeral });
+  }
+  if (!interaction.guild) {
+    return interaction.reply({ content: 'Use this button inside the server.', flags: MessageFlags.Ephemeral });
+  }
+
+  const config = await getGuildConfig(client, interaction.guild.id);
+  const settings = getVerificationWebSettings(config);
+  if (!config.verification?.enabled || config.verification?.mode !== 'web' || !settings.enabled) {
+    return interaction.reply({
+      content: 'Web verification must be enabled before resetting verification DMs.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const result = await startVerificationMemberScan(client, interaction.guild, { resetVerificationDms: true });
+  return interaction.editReply({
+    content: result.started
+      ? [
+          '**Verification DM cleanup started.**',
+          'BoberBot is deleting its previous verification links and code messages, then sending a fresh link to every member who still needs verification.',
+          'Other BoberBot DMs are not deleted. Follow progress with **Statistics**.',
+        ].join('\\n')
+      : 'A member scan is already running. Check **Statistics** for its progress.',
+  });
+}
+
 async function showStats(interaction, client) {
   if (!isAdmin(interaction)) {
     return interaction.reply({ content: 'Manage Server permission is required.', flags: MessageFlags.Ephemeral });
@@ -178,6 +208,8 @@ async function showStats(interaction, client) {
       { name: 'Unverified', value: String(state.unverified || 0), inline: true },
       { name: 'DMs sent', value: String(state.dmsSent || 0), inline: true },
       { name: 'DMs failed', value: String(state.dmsFailed || 0), inline: true },
+      { name: 'Verification DMs deleted', value: String(state.deletedDms || 0), inline: true },
+      { name: 'Delete errors', value: String(state.dmDeleteFailed || 0), inline: true },
       { name: 'Last update', value: state.updatedAt ? new Date(state.updatedAt).toISOString() : 'Unknown', inline: false },
     );
   return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
@@ -189,5 +221,6 @@ export default [
   { name: 'webverify_admin_toggle', execute: toggleVerification },
   { name: 'webverify_admin_rescan', execute: (interaction, client) => startScan(interaction, client, false) },
   { name: 'webverify_admin_resend', execute: (interaction, client) => startScan(interaction, client, true) },
+  { name: 'webverify_admin_reset_dms', execute: resetVerificationDmsAndResend },
   { name: 'webverify_admin_stats', execute: showStats },
 ];
