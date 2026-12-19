@@ -419,6 +419,62 @@ async function saveScanState(client, state) {
   await client.db.set(scanKey(state.guildId), state);
 }
 
+async function deleteVerificationDms(member, botUserId) {
+  let deleted = 0;
+  let failed = 0;
+  let scanned = 0;
+
+  try {
+    const dmChannel = await member.user.createDM();
+    let before;
+
+    while (true) {
+      const options = { limit: 100 };
+      if (before) options.before = before;
+      const page = await dmChannel.messages.fetch(options);
+      if (!page.size) break;
+
+      const messages = [...page.values()];
+      scanned += messages.length;
+
+      for (const message of messages) {
+        if (message.author?.id !== botUserId) continue;
+
+        const body = String(message.content || '');
+        const isVerificationLink = /\\/verify\\/[A-Za-z0-9_-]{20,}/.test(body);
+        const isVerificationCode = /BoberBot verification code/i.test(body);
+        if (!isVerificationLink && !isVerificationCode) continue;
+
+        try {
+          await message.delete();
+          deleted += 1;
+        } catch (error) {
+          failed += 1;
+          logger.debug('Could not delete an old BoberBot verification DM', {
+            userId: member.id,
+            messageId: message.id,
+            error: error.message,
+          });
+        }
+      }
+
+      if (page.size < 100) break;
+      const oldest = messages.reduce((current, message) =>
+        BigInt(message.id) < BigInt(current.id) ? message : current
+      , messages[0]);
+      before = oldest.id;
+    }
+  } catch (error) {
+    failed += 1;
+    logger.info('Could not scan BoberBot verification DMs for cleanup', {
+      userId: member.id,
+      reason: error.message,
+    });
+  }
+
+  return { deleted, failed, scanned };
+}
+
 async function runMemberScan(client, guild, state) {
   try {
     const guildConfig = await getGuildConfig(client, guild.id);
@@ -439,6 +495,13 @@ async function runMemberScan(client, guild, state) {
 
       try {
         if (!member.user.bot) {
+          if (state.resetVerificationDms) {
+            const cleanup = await deleteVerificationDms(member, client.user.id);
+            state.deletedDms += cleanup.deleted;
+            state.dmDeleteFailed += cleanup.failed;
+            state.dmMessagesScanned += cleanup.scanned;
+          }
+
           if (member.roles.cache.has(verifiedRoleId)) {
             if (member.roles.cache.has(unverifiedRoleId)) {
               await member.roles.remove(unverifiedRoleId, 'BoberBot scan: member already has Verified role');
@@ -455,7 +518,7 @@ async function runMemberScan(client, guild, state) {
               if (state.resendOnly) state.resent += 1;
 
               const settings = getSettings(guildConfig);
-              if (settings.dmEnabled) {
+              if (settings.dmEnabled || state.resetVerificationDms) {
                 try {
                   await member.send({
                     content: [
@@ -506,6 +569,9 @@ async function runMemberScan(client, guild, state) {
       unverified: state.unverified,
       dmsSent: state.dmsSent,
       dmsFailed: state.dmsFailed,
+      deletedDms: state.deletedDms || 0,
+      dmDeleteFailed: state.dmDeleteFailed || 0,
+      dmMessagesScanned: state.dmMessagesScanned || 0,
       errors: state.errors,
     });
   } catch (error) {
@@ -538,13 +604,17 @@ export async function startVerificationMemberScan(client, guild, options = {}) {
     : {
       guildId: guild.id,
       status: 'running',
-      mode: options.resendOnly ? 'resend' : 'full',
+      mode: options.resetVerificationDms ? 'reset_dms' : (options.resendOnly ? 'resend' : 'full'),
       resendOnly: Boolean(options.resendOnly),
+      resetVerificationDms: Boolean(options.resetVerificationDms),
       processed: 0,
       verified: 0,
       unverified: 0,
       dmsSent: 0,
       dmsFailed: 0,
+      deletedDms: 0,
+      dmDeleteFailed: 0,
+      dmMessagesScanned: 0,
       resent: 0,
       errors: 0,
       lastProcessedUserId: null,
