@@ -13,6 +13,7 @@ const DASHBOARD_SESSIONS = new Map();
 const STATE_TTL_MS = 10 * 60 * 1000;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const SESSION_COOKIE = 'boberbot_dashboard_session';
+const OAUTH_STATE_COOKIE = 'boberbot_dashboard_oauth_state';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -169,7 +170,8 @@ function readCookie(req, name) {
   const cookieHeader = req.headers.cookie || '';
   const prefix = name + '=';
   const entry = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith(prefix));
-  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
+  if (!entry) return null;
+  try { return decodeURIComponent(entry.slice(prefix.length)); } catch { return null; }
 }
 
 function getSession(req) {
@@ -190,6 +192,14 @@ function setSessionCookie(res, sessionId) {
 
 function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=0');
+}
+
+function setOAuthStateCookie(res, state) {
+  res.setHeader('Set-Cookie', OAUTH_STATE_COOKIE + '=' + encodeURIComponent(state) + '; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=600');
+}
+
+function clearOAuthStateCookie(res) {
+  res.append('Set-Cookie', OAUTH_STATE_COOKIE + '=; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=0');
 }
 
 function hasGuildAdminPermission(guild) {
@@ -234,6 +244,7 @@ export function createDashboardRouter(client) {
       }
       if (OAUTH_STATES.size > 2000) OAUTH_STATES.clear();
       OAUTH_STATES.set(state, { expiresAt: now + STATE_TTL_MS });
+      setOAuthStateCookie(res, state);
 
       const authorize = new URL('https://discord.com/oauth2/authorize');
       authorize.searchParams.set('response_type', 'code');
@@ -252,9 +263,11 @@ export function createDashboardRouter(client) {
     setPageHeaders(res);
     const { code, state, iss, error } = req.query || {};
     const stateRecord = typeof state === 'string' ? OAUTH_STATES.get(state) : null;
+    const browserState = readCookie(req, OAUTH_STATE_COOKIE);
     if (typeof state === 'string') OAUTH_STATES.delete(state);
+    clearOAuthStateCookie(res);
 
-    if (error || !code || typeof code !== 'string' || !stateRecord || stateRecord.expiresAt <= Date.now() || iss !== 'https://discord.com') {
+    if (error || !code || typeof code !== 'string' || !stateRecord || stateRecord.expiresAt <= Date.now() || browserState !== state || iss !== 'https://discord.com') {
       return res.status(400).type('html').send(pageShell('<h1>Discord login could not be completed</h1><p class="muted">The login was cancelled or expired. Go back and try again.</p><a class="btn" href="/dashboard">Back to dashboard</a>'));
     }
 
