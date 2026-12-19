@@ -27,6 +27,7 @@ import {
   saveServerCounters,
   updateCounter,
 } from '../services/serverstatsService.js';
+import { getAllReactionRoleMessages } from '../services/reactionRoleService.js';
 
 const OAUTH_STATES = new Map();
 const DASHBOARD_SESSIONS = new Map();
@@ -220,6 +221,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const applicationSettings = modules.applications || {};
   const joinToCreateConfig = modules.joinToCreate || {};
   const serverCounters = Array.isArray(modules.serverCounters) ? modules.serverCounters : [];
+  const reactionRoleMessages = Array.isArray(modules.reactionRoles) ? modules.reactionRoles : [];
   const verificationSettings = getVerificationWebSettings(config);
   const verificationConfigured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
   const verificationEnabled = verificationConfigured && verificationSettings.enabled !== false;
@@ -393,6 +395,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<a href="#applications"><span class="nav-icon">▣</span>Applications</a>' +
     '<a href="#voice"><span class="nav-icon">♫</span>Voice rooms</a>' +
     '<a href="#serverstats"><span class="nav-icon">◷</span>Server stats</a>' +
+    '<a href="#reactionroles"><span class="nav-icon">◎</span>Reaction Roles</a>' +
     '<a href="#logging"><span class="nav-icon">▤</span>Logging & tickets</a>' +
     '<a href="#verification"><span class="nav-icon">✓</span>Verification</a>' +
     '<a href="#modules"><span class="nav-icon">▦</span>Modules</a>' +
@@ -421,6 +424,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Leveling', 'XP and level-up configuration.', levelingConfigured, 'Enabled', 'Disabled', 'leveling') +
     moduleCard('Join to Create', 'Temporary voice rooms.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
+    moduleCard('Reaction Roles', 'Saved self-service role menus.', reactionRoleMessages.length > 0, reactionRoleMessages.length + ' messages', 'Not configured', 'reactionroles') +
     '</div></div><div class="panel-card"><div class="eyebrow">Live status</div><h2>Bot connection</h2><div class="info-list">' +
     '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
     '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
@@ -504,6 +508,30 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '</div><p class="muted-line" style="margin-top:12px">Only voice channels from this server can be used as triggers, and only category channels can be selected as the destination category.</p>' +
     formClose('Save voice settings') + '</div></section>';
 
+  const reactionRoleCards = reactionRoleMessages.map(record => {
+    const channel = guild.channels.cache.get(String(record.channelId || ''));
+    const roleEntries = record.roles && typeof record.roles === 'object' ? Object.entries(record.roles) : [];
+    const rolePills = roleEntries.map(([emoji, roleId]) => {
+      const role = guild.roles.cache.get(String(roleId));
+      return '<span class="pill">' + escapeHtml(emoji) + ' → ' + escapeHtml(role?.name || 'Role unavailable') + '</span>';
+    }).join(' ');
+    const validLink = /^\d{17,20}$/.test(String(record.channelId || '')) && /^\d{17,20}$/.test(String(record.messageId || ''));
+    const messageLink = validLink
+      ? '<a href="https://discord.com/channels/' + encodeURIComponent(guild.id) + '/' + encodeURIComponent(record.channelId) + '/' + encodeURIComponent(record.messageId) + '" target="_blank" rel="noopener noreferrer">Open message ↗</a>'
+      : '<span class="muted small">Message link unavailable</span>';
+    return '<article class="card"><div class="module-top"><strong>' + escapeHtml(channel ? '#' + channel.name : 'Channel unavailable') +
+      '</strong><span class="pill">' + roleEntries.length + ' role mappings</span></div><div class="actions">' +
+      (rolePills || '<span class="muted small">No role mappings found</span>') +
+      '</div><div class="meta">Message ID: ' + escapeHtml(record.messageId || 'Unknown') + '</div><div class="meta">' + messageLink + '</div></article>';
+  }).join('');
+
+  const reactionRolesSection =
+    '<section class="section-block" id="reactionroles"><div class="section-heading"><div><div class="eyebrow">Self-service roles</div><h2>Reaction Roles</h2><p>Existing role menus saved by the bot for this server.</p></div>' +
+    '<span class="pill">' + reactionRoleMessages.length + ' messages</span></div>' +
+    (reactionRoleCards ? '<div class="grid">' + reactionRoleCards + '</div>' :
+      '<div class="empty">No Reaction Roles messages are currently stored for this server. Create them with the existing Discord command.</div>') +
+    '<div class="muted-line" style="margin-top:10px">This page is currently a read-only overview. Role mappings continue to be managed through the existing Discord interactions, which keep their role-safety checks.</div></section>';
+
   const serverStatsSection =
     '<section class="section-block" id="serverstats"><div class="section-heading"><div><div class="eyebrow">Automatic channel names</div><h2>Server statistics</h2><p>Choose channels that BoberBot updates with live member and bot counts.</p></div>' +
     statePill(serverCounters.some(counter => counter.enabled !== false), 'Counters configured', 'No counters configured') + '</div>' +
@@ -548,6 +576,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Applications', 'Application workflow and retention settings.', applicationsConfigured, 'Enabled', 'Disabled', 'applications') +
     moduleCard('Join to Create', 'Temporary voice room settings.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
+    moduleCard('Reaction Roles', 'Saved self-service role menus.', reactionRoleMessages.length > 0, reactionRoleMessages.length + ' messages', 'Not configured', 'reactionroles') +
     '</div><div class="notice" style="margin-top:13px">Modules without an existing server-settings API are not given fake switches here. Their command functionality remains available in Discord; this panel exposes the settings that the current backend can safely save.</div></section>';
 
   const system =
@@ -566,7 +595,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<div class="dashboard">' + sidebar +
     '<div class="content"><div class="content-header"><div><div class="eyebrow">BoberBot control panel</div><div class="muted small">Server administration</div></div>' +
     '<div class="account"><span>Signed in as ' + escapeHtml(displayName) + '</span>' + logoutForm(session.csrfToken) + '</div></div>' +
-    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + serverStatsSection + loggingSection + verificationSection + modulesSection + system +
+    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + serverStatsSection + reactionRolesSection + loggingSection + verificationSection + modulesSection + system +
     '</div></div>',
     guild.name + ' · BoberBot Dashboard'
   );
@@ -863,7 +892,7 @@ export function createDashboardRouter(client) {
     try {
       const access = await authorizeGuildRequest(client, req);
       if (access.error) return sendAccessError(res, access.error);
-      const [config, scan, welcome, leveling, applications, joinToCreate, serverCounters] = await Promise.all([
+      const [config, scan, welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles] = await Promise.all([
         getGuildConfig(client, access.guild.id),
         getVerificationScanState(client, access.guild.id),
         getWelcomeConfig(client, access.guild.id),
@@ -871,10 +900,14 @@ export function createDashboardRouter(client) {
         getApplicationSettings(client, access.guild.id),
         getJoinToCreateConfig(client, access.guild.id),
         getServerCounters(client, access.guild.id),
+        getAllReactionRoleMessages(client, access.guild.id).catch(error => {
+          logger.warn('Could not load Reaction Roles for dashboard', { guildId: access.guild.id, error: error.message });
+          return [];
+        }),
       ]);
       return res.status(200).type('html').send(renderServerDashboard(
         access.session, access.guild, config, scan, req.query.notice, client,
-        { welcome, leveling, applications, joinToCreate, serverCounters }
+        { welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles }
       ));
     } catch (error) {
       logger.warn('Could not render dashboard server page', { error: error.message });
