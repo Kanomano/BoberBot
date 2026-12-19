@@ -794,15 +794,25 @@ function checkCsrf(req, session) {
   const tokenValid = safeTokenEqual(req.body?._csrf, session.csrfToken);
 
   if (!originValid || !tokenValid) {
-    logger.warn('Dashboard CSRF validation rejected a form submission', {
+    // The console logger prints only the message field, not Winston metadata.
+    // Keep safe diagnostics in the message so hosting logs show the actual cause.
+    const diagnostic = {
       guildId: req.params.guildId || null,
+      method: req.method,
+      path: req.path,
       origin: req.get('origin') || null,
+      referer: req.get('referer') || null,
       requestHost: req.get('host') || null,
       forwardedHost: req.get('x-forwarded-host') || null,
+      contentType: req.get('content-type') || null,
       originValid,
       tokenPresent,
+      tokenLength: typeof req.body?._csrf === 'string' ? req.body._csrf.length : 0,
+      sessionTokenPresent: typeof session?.csrfToken === 'string',
+      bodyKeys: Object.keys(req.body || {}),
       tokenValid,
-    });
+    };
+    logger.warn('Dashboard CSRF validation rejected a form submission | ' + JSON.stringify(diagnostic));
   }
 
   return originValid && tokenValid;
