@@ -78,10 +78,15 @@ export default {
             }
         }
         
-        const webVerificationEnabled = Boolean(config?.verification?.enabled && config?.verification?.web?.enabled);
+        const webVerificationConfigured = Boolean(
+            config?.verification?.enabled &&
+            config?.verification?.mode === 'web' &&
+            config?.verification?.unverifiedRoleId
+        );
+        const webVerificationEnabled = Boolean(webVerificationConfigured && config?.verification?.web?.enabled);
 
         // Do not assign welcome auto-roles before web verification: another role may grant channel access.
-        if (!webVerificationEnabled && welcomeConfig?.roleIds && welcomeConfig.roleIds.length > 0) {
+        if (!webVerificationConfigured && !webVerificationEnabled && welcomeConfig?.roleIds && welcomeConfig.roleIds.length > 0) {
             const delay = welcomeConfig.autoRoleDelay || 0;
             const singleRoleId = welcomeConfig.roleIds[0];
 
@@ -97,9 +102,17 @@ export default {
             }
         }
 
-        if (webVerificationEnabled) {
-            const { startWebVerificationForMember } = await import('../services/webVerificationService.js');
-            await startWebVerificationForMember(member, member.client);
+        if (webVerificationConfigured) {
+            if (webVerificationEnabled) {
+                const { startWebVerificationForMember } = await import('../services/webVerificationService.js');
+                await startWebVerificationForMember(member, member.client);
+            } else {
+                const verifiedRoleId = config.verification.verifiedRoleId || config.verification.roleId;
+                const unverifiedRole = guild.roles.cache.get(config.verification.unverifiedRoleId);
+                if (unverifiedRole && !member.roles.cache.has(verifiedRoleId)) {
+                    await assignRoleSafely(member, unverifiedRole);
+                }
+            }
         } else if (config?.verification?.enabled || config?.verification?.autoVerify?.enabled) {
             await handleVerification(member, guild, config.verification, member.client);
         }
