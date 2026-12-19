@@ -354,9 +354,14 @@ export async function removeVerification(client, guildId, userId, options = {}) 
         }
 
         await member.roles.remove(
-            verifiedRole.id, 
+            verifiedRole.id,
             `Verification removed by ${moderatorId || 'system'}: ${reason}`
         );
+
+        const unverifiedRoleId = guildConfig.verification?.unverifiedRoleId;
+        if (unverifiedRoleId && await validateBotCanAssignRole(guild, unverifiedRoleId)) {
+            await member.roles.add(unverifiedRoleId, 'Verification removed by server staff');
+        }
 
         logVerificationAction(client, guildId, userId, 'removed', {
             removedBy: moderatorId,
