@@ -46,6 +46,61 @@ AI commands:
 
 Claude cannot perform moderation or destructive actions through these tools (such as bans, kicks, timeouts, role changes, or channel/permission changes). Discord tools only work in the current server and respect the bot's channel permissions. Conversation history is stored separately for each user and server, with up to eight recent exchanges per user.
 
+## BoberBot Web Verification
+
+The verification system is hosted by the bot's existing Express server. It does not need a second deployment.
+
+### Required hosting variables
+
+Add these as private environment variables in Bot-Hosting:
+
+- `VERIFY_PUBLIC_URL` — the public HTTPS URL assigned to this bot, for example `https://verify.example.com` (no path).
+- `VERIFY_HOSTNAME` — the exact hostname only, for example `verify.example.com`. It must be included in the Turnstile widget's allowed hostnames.
+- `TURNSTILE_SITE_KEY` — the public Site Key from the Cloudflare Turnstile widget.
+- `TURNSTILE_SECRET_KEY` — the private Secret Key from the same widget.
+- `VERIFY_CODE_SECRET` — a private random secret of at least 32 characters used to hash one-time codes.
+
+Generate a random code secret locally with Node.js:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Never put `TURNSTILE_SECRET_KEY` or `VERIFY_CODE_SECRET` in GitHub, a public message, the website HTML, or a Discord channel.
+
+### Cloudflare Turnstile
+
+1. In Cloudflare, open **Turnstile** and create a widget in **Managed** mode.
+2. Add the exact Bot-Hosting domain hostname to the widget's allowed hostnames.
+3. Copy the Site Key and Secret Key into the matching hosting variables above.
+4. Save the variables and restart the bot.
+
+The web backend validates each Turnstile token with Cloudflare Siteverify and checks the returned hostname and action. Client-side CAPTCHA success alone never grants a Discord role.
+
+### Discord setup
+
+1. In the Discord Developer Portal, enable the **Server Members Intent** for the bot. BoberBot already requests the Guild Members intent in code.
+2. Invite or configure the bot with **Manage Roles** and **Manage Channels**.
+3. Move the BoberBot role above the `Verified` and `Unverified` roles.
+4. Make sure the hosting deployment keeps its `data/` directory between restarts.
+5. Run `/verify-auto-setup` in the server with Manage Server permission.
+
+The setup reuses a previously configured verification role when available, creates or reuses the `Verified` and `Unverified` roles and `#verify` channel, posts the verification panel, protects existing channels from the Unverified role, and starts a background scan of current members. Existing members with the previous configured verified role remain verified. Members without that role are assigned Unverified and receive a personal link when DMs are available.
+
+The member scan persists its cursor and resumes after a bot restart. A large server may take time to scan because member DMs and role changes are processed gradually. The admin panel shows scan status and counts.
+
+### Admin panel buttons
+
+The setup command returns an ephemeral admin panel. Its buttons allow administrators to edit link/code lifetimes, maximum code attempts and lockout duration, rescan all members, resend verification links, and view scan statistics. Run `/verify-auto-setup` again to reopen the panel.
+
+Default timings are a 60-minute link, a 5-minute code, five code attempts, and a 15-minute lockout. The actual Cloudflare challenge token expires after five minutes independently.
+
+### Member flow
+
+New and existing unverified members receive a personal link. They complete Turnstile, receive a six-digit code by Discord DM, and enter it on the page. Only then does BoberBot assign `Verified` and remove `Unverified`. If DMs are closed, the `#verify` button can show the personal link, but the member still needs to allow Discord DMs to receive the code.
+
+Unverified channel access is restricted using channel permission overwrites. Server roles that independently grant channel access can affect Discord's permission resolution, so avoid assigning access-granting roles to unverified users before verification.
+
 ## Data and restarts
 
 Bot records are saved as individual JSON files in the `data/` directory. Writes use temporary files and atomic renames, and the storage layer serializes updates to the same key. Normal process restarts preserve data **as long as the hosting provider keeps the server's filesystem**.
