@@ -78,11 +78,13 @@ export default {
 
             switch (subcommand) {
                 case "setup":
-                    return await handleSetup(interaction, guild, client);
+                case "dashboard":
+                    return await InteractionHelper.safeReply(interaction, {
+                        content: 'The legacy verification setup has been retired. Use **/verify-auto-setup** to configure BoberBot Web Verification and open its button-based settings panel.',
+                        flags: MessageFlags.Ephemeral
+                    });
                 case "remove":
                     return await handleRemove(interaction, guild, client);
-                case "dashboard":
-                    return await verificationDashboard.execute(interaction, config, client);
                 default:
                     throw createError(
                         `Unknown subcommand: ${subcommand}`,
