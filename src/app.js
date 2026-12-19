@@ -97,8 +97,6 @@ class TitanBot extends Client {
 
   startWebServer() {
     const app = express();
-    app.use(createDashboardRouter(this));
-    app.use(createVerificationRouter(this));
     const configuredPort = Number(process.env.SERVER_PORT || process.env.PORT || this.config.api?.port || 3000);
     const maxPortRetryAttempts = Number(process.env.PORT_RETRY_ATTEMPTS || 5);
     const host = process.env.WEB_HOST || '0.0.0.0';
@@ -143,6 +141,9 @@ class TitanBot extends Client {
       requestCounts.set(ip, times);
       next();
     });
+
+    app.use(createDashboardRouter(this));
+    app.use(createVerificationRouter(this));
 
     app.get('/health', (req, res) => {
       const dbStatus = this.db?.getStatus?.() || { isDegraded: 'unknown' };
