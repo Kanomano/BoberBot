@@ -69,9 +69,9 @@ function renderVerificationPage(siteKey, token, state) {
     "else if(result.reason==='dm_failed'){showCode();status(codeStatus,'Cloudflare passed, but I could not DM you. Enable server DMs, then use Send a new code.','error');}",
     "else{status(captchaStatus,'The security check could not be validated. Please try again.','error');if(window.turnstile)window.turnstile.reset();}",
     "}).catch(function(){status(captchaStatus,'Network error. Please try again.','error');if(window.turnstile)window.turnstile.reset();});};",
-    "window.onBoberTurnstileError=function(code){status(captchaStatus,'Cloudflare widget error: '+String(code||'unknown')+'. Check the Site Key and allowed hostname in Cloudflare.','error');};",
+    "window.onBoberTurnstileError=function(){status(captchaStatus,'The security check could not be loaded. Please refresh the page and try again.','error');};",
     "window.onBoberTurnstileExpired=function(){status(captchaStatus,'Security check expired. Please complete it again.','error');};",
-    "if(!initial.captchaVerified&&!initial.completed){setTimeout(function(){const widget=document.querySelector('#turnstile iframe');if(!widget&&!captchaStatus.textContent){status(captchaStatus,'Cloudflare widget did not appear. Check that the Turnstile script is allowed by your browser/network and that the Site Key is correct.','error');}},12000);}",
+    "if(!initial.captchaVerified&&!initial.completed){setTimeout(function(){const widget=document.querySelector('#turnstile iframe');if(!widget&&!captchaStatus.textContent){status(captchaStatus,'The security check is taking longer than expected. Refresh the page and try again.','error');}},12000);}",
     "document.getElementById('codeForm').addEventListener('submit',async function(event){event.preventDefault();const code=document.getElementById('code').value.trim();verifyButton.disabled=true;status(codeStatus,'Checking your code…');",
     "try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/complete',{code:code});if(result.success){showDone();}else if(result.reason==='code_invalid'){status(codeStatus,'That code is not correct. Attempts left: '+result.attemptsLeft+'.','error');}else if(result.reason==='code_expired'){status(codeStatus,'Your code expired. Request a new code.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many incorrect attempts. Please wait before trying again.','error');}else{status(codeStatus,'Verification could not be completed. Reload the page or request a new link.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{verifyButton.disabled=false;}});",
     "resendButton.addEventListener('click',async function(){resendButton.disabled=true;status(codeStatus,'Requesting a new code…');try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/resend-code',{});if(result.success){status(codeStatus,'A new code was sent to your Discord DMs.','success');}else if(result.reason==='cooldown'){status(codeStatus,'Please wait 30 seconds before requesting another code.','error');}else if(result.reason==='dm_failed'){status(codeStatus,'I could not DM you. Enable direct messages from server members.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many attempts. Please wait until the lockout expires.','error');}else{status(codeStatus,'A new code could not be sent. Please reload the page.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{resendButton.disabled=false;}});",
@@ -117,6 +117,9 @@ export function createVerificationRouter(client) {
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
+        'X-Permitted-Cross-Domain-Policies': 'none',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Strict-Transport-Security': 'max-age=31536000',
         'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://challenges.cloudflare.com; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
       });
       return res.status(200).type('html').send(renderVerificationPage(escapeHtml(siteKey), req.params.token, session));
@@ -129,8 +132,13 @@ export function createVerificationRouter(client) {
   router.post('/api/verify/:token/captcha', async (req, res) => {
     try {
       const result = await completeTurnstileStep(client, req.params.token, req.body?.token, req.ip);
-      if (!result.success) return res.status(400).json(result);
-      return res.json(result);
+      if (!result.success) {
+        return res.status(400).json({
+          success: false,
+          reason: result.reason === 'dm_failed' ? 'dm_failed' : 'captcha_failed',
+        });
+      }
+      return res.json({ success: true, completed: Boolean(result.completed) });
     } catch (error) {
       logger.error('Turnstile verification endpoint failed', { error: error.message });
       return res.status(503).json({ success: false, reason: 'verification_unavailable' });
@@ -140,7 +148,9 @@ export function createVerificationRouter(client) {
   router.post('/api/verify/:token/resend-code', async (req, res) => {
     try {
       const result = await resendVerificationCode(client, req.params.token);
-      return res.status(result.success ? 200 : 400).json(result);
+      if (result.success) return res.status(200).json({ success: true });
+      const reason = ['cooldown', 'dm_failed', 'locked'].includes(result.reason) ? result.reason : 'resend_failed';
+      return res.status(400).json({ success: false, reason });
     } catch (error) {
       logger.error('Verification code resend endpoint failed', { error: error.message });
       return res.status(503).json({ success: false, reason: 'verification_unavailable' });
@@ -150,7 +160,16 @@ export function createVerificationRouter(client) {
   router.post('/api/verify/:token/complete', async (req, res) => {
     try {
       const result = await completeWebVerification(client, req.params.token, req.body?.code);
-      return res.status(result.success ? 200 : 400).json(result);
+      if (result.success) return res.status(200).json({ success: true });
+      if (result.reason === 'code_invalid') {
+        return res.status(400).json({
+          success: false,
+          reason: 'code_invalid',
+          attemptsLeft: Math.max(0, Math.min(10, Number(result.attemptsLeft) || 0)),
+        });
+      }
+      const reason = ['code_expired', 'locked'].includes(result.reason) ? result.reason : 'verification_failed';
+      return res.status(400).json({ success: false, reason });
     } catch (error) {
       logger.error('Web verification completion endpoint failed', { error: error.message });
       return res.status(503).json({ success: false, reason: 'verification_unavailable' });
