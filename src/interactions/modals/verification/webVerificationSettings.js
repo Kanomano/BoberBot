@@ -1,4 +1,4 @@
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { getGuildConfig, setGuildConfig } from '../../../services/config/guildConfig.js';
 import { getVerificationWebSettings } from '../../../services/webVerificationService.js';
 import { logger } from '../../../utils/logger.js';
@@ -14,7 +14,7 @@ function readInteger(interaction, field, min, max) {
 export default {
   name: 'webverify_settings_modal',
   async execute(interaction) {
-    if (!interaction.guild || !interaction.memberPermissions?.has('ManageGuild')) {
+    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
       return interaction.reply({ content: 'Manage Server permission is required.', flags: MessageFlags.Ephemeral });
     }
     try {
