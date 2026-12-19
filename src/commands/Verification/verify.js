@@ -70,17 +70,22 @@ function adminPanel(guild, settings, scan, restrictions) {
         { name: 'Code lifetime', value: settings.codeTtlMinutes + ' minutes', inline: true },
         { name: 'Code attempts', value: String(settings.maxCodeAttempts), inline: true },
         { name: 'Member scan', value: scanText, inline: false },
-        { name: 'Last scan summary', value: scan ? 'Verified: ' + scan.verified + ' · Unverified: ' + scan.unverified + ' · DMs sent: ' + scan.dmsSent + ' · DMs failed: ' + scan.dmsFailed : 'No scan data yet', inline: false },
+        { name: 'Last scan summary', value: scan ? 'Verified: ' + scan.verified + ' · Unverified: ' + scan.unverified + ' · DMs sent: ' + scan.dmsSent + ' · DMs failed: ' + scan.dmsFailed + ' · Verification DMs deleted: ' + (scan.deletedDms || 0) : 'No scan data yet', inline: false },
         { name: 'Channel restrictions', value: restrictions.changed + ' updated · ' + restrictions.failed + ' failed', inline: false },
       )
       .setFooter({ text: 'Manage Server permission required for controls.' })],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('webverify_admin_toggle').setLabel('Pause / Resume').setStyle(ButtonStyle.Danger).setEmoji('⏯️'),
-      new ButtonBuilder().setCustomId('webverify_admin_settings').setLabel('Settings').setStyle(ButtonStyle.Primary).setEmoji('⚙️'),
-      new ButtonBuilder().setCustomId('webverify_admin_rescan').setLabel('Rescan members').setStyle(ButtonStyle.Secondary).setEmoji('👥'),
-      new ButtonBuilder().setCustomId('webverify_admin_resend').setLabel('Resend DMs').setStyle(ButtonStyle.Secondary).setEmoji('✉️'),
-      new ButtonBuilder().setCustomId('webverify_admin_stats').setLabel('Statistics').setStyle(ButtonStyle.Secondary).setEmoji('📊'),
-    )],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('webverify_admin_toggle').setLabel('Pause / Resume').setStyle(ButtonStyle.Danger).setEmoji('⏯️'),
+        new ButtonBuilder().setCustomId('webverify_admin_settings').setLabel('Settings').setStyle(ButtonStyle.Primary).setEmoji('⚙️'),
+        new ButtonBuilder().setCustomId('webverify_admin_rescan').setLabel('Rescan members').setStyle(ButtonStyle.Secondary).setEmoji('👥'),
+        new ButtonBuilder().setCustomId('webverify_admin_resend').setLabel('Resend DMs').setStyle(ButtonStyle.Secondary).setEmoji('✉️'),
+        new ButtonBuilder().setCustomId('webverify_admin_stats').setLabel('Statistics').setStyle(ButtonStyle.Secondary).setEmoji('📊'),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('webverify_admin_reset_dms').setLabel('Delete verification DMs + send new links').setStyle(ButtonStyle.Danger).setEmoji('🧹'),
+      ),
+    ],
   };
 }
 
