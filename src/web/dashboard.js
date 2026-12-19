@@ -3,7 +3,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
-import { PermissionFlagsBits } from 'discord.js';
+import { PermissionFlagsBits, ChannelType } from 'discord.js';
 import { getGuildConfig, setGuildConfig } from '../services/config/guildConfig.js';
 import {
   getVerificationScanState,
@@ -28,6 +28,16 @@ import {
   updateCounter,
 } from '../services/serverstatsService.js';
 import { getAllReactionRoleMessages } from '../services/reactionRoleService.js';
+import { getGuildMusicData } from '../services/music/playerStore.js';
+import {
+  parseDuration as parseGiveawayDuration,
+  validatePrize,
+  validateWinnerCount,
+  createGiveawayEmbed,
+  createGiveawayButtons,
+  endGiveaway,
+} from '../services/giveawayService.js';
+import { getGuildGiveaways, saveGiveaway } from '../utils/giveaways.js';
 
 const OAUTH_STATES = new Map();
 const DASHBOARD_SESSIONS = new Map();
@@ -192,6 +202,9 @@ function getNotice(key) {
     'saved-voice': ['success', 'Join-to-create settings saved.'],
     'saved-counters': ['success', 'Server statistics saved and selected channels refreshed.'],
     'saved-counters-warning': ['info', 'Counter configuration saved, but one or more channels could not be renamed. Check BoberBot permissions.'],
+    'giveaway-created': ['success', 'Giveaway created and published to Discord.'],
+    'giveaway-ended': ['success', 'Giveaway ended and winners were announced.'],
+    'giveaway-invalid': ['error', 'Giveaway settings are invalid or the selected giveaway is no longer active.'],
     paused: ['success', 'Verification paused. Existing links remain valid until they expire.'],
     resumed: ['success', 'Verification resumed. Fresh links are being sent to members who still need verification.'],
     scan: ['success', 'Member rescan started. Progress appears in Statistics.'],
@@ -222,6 +235,9 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const joinToCreateConfig = modules.joinToCreate || {};
   const serverCounters = Array.isArray(modules.serverCounters) ? modules.serverCounters : [];
   const reactionRoleMessages = Array.isArray(modules.reactionRoles) ? modules.reactionRoles : [];
+  const giveaways = Array.isArray(modules.giveaways) ? modules.giveaways : [];
+  const musicPlayer = modules.musicPlayer || null;
+  const musicSession = modules.musicSession || {};
   const verificationSettings = getVerificationWebSettings(config);
   const verificationConfigured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
   const verificationEnabled = verificationConfigured && verificationSettings.enabled !== false;
@@ -233,6 +249,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
 
   const mutableChannels = [...guild.channels.cache.values()].filter(channel => !channel?.isThread?.());
+  const giveawayChannels = textChannels.filter(channel => channel.type === ChannelType.GuildText);
   const voiceChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 2).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const categoryChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 4).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const textChannels = [...guild.channels.cache.values()]
@@ -259,6 +276,14 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) +
       '</label><select id="' + escapeHtml(name) + '" name="' + escapeHtml(name) +
       '" multiple size="4">' + options + '</select><span class="meta">Use Ctrl or Command to select multiple trigger channels.</span></div>';
+  };
+  const giveawayChannelSelect = (selected = '') => {
+    const options = giveawayChannels.map(channel =>
+      '<option value="' + escapeHtml(channel.id) + '"' + (channel.id === selected ? ' selected' : '') + '>#' +
+      escapeHtml(channel.name) + '</option>'
+    ).join('');
+    return '<div class="field"><label for="giveawayChannel">Giveaway channel</label><select id="giveawayChannel" name="channelId" required>' +
+      '<option value="">Choose a text channel</option>' + options + '</select></div>';
   };
   const counterChannelSelect = (name, label, selected) => {
     const options = mutableChannels.map(channel =>
@@ -396,6 +421,8 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<a href="#voice"><span class="nav-icon">♫</span>Voice rooms</a>' +
     '<a href="#serverstats"><span class="nav-icon">◷</span>Server stats</a>' +
     '<a href="#reactionroles"><span class="nav-icon">◎</span>Reaction Roles</a>' +
+    '<a href="#giveaways"><span class="nav-icon">🎁</span>Giveaways</a>' +
+    '<a href="#music"><span class="nav-icon">♫</span>Music</a>' +
     '<a href="#logging"><span class="nav-icon">▤</span>Logging & tickets</a>' +
     '<a href="#verification"><span class="nav-icon">✓</span>Verification</a>' +
     '<a href="#modules"><span class="nav-icon">▦</span>Modules</a>' +
@@ -425,6 +452,8 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Join to Create', 'Temporary voice rooms.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
     moduleCard('Reaction Roles', 'Saved self-service role menus.', reactionRoleMessages.length > 0, reactionRoleMessages.length + ' messages', 'Not configured', 'reactionroles') +
+    moduleCard('Giveaways', 'Stored contests and winner actions.', giveaways.length > 0, giveaways.length + ' stored', 'No giveaways', 'giveaways') +
+    moduleCard('Music', 'Live player and Lavalink status.', Boolean(musicPlayer?.current), 'Playing', 'Idle', 'music') +
     '</div></div><div class="panel-card"><div class="eyebrow">Live status</div><h2>Bot connection</h2><div class="info-list">' +
     '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
     '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
@@ -508,6 +537,63 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '</div><p class="muted-line" style="margin-top:12px">Only voice channels from this server can be used as triggers, and only category channels can be selected as the destination category.</p>' +
     formClose('Save voice settings') + '</div></section>';
 
+  const giveawayCards = [...giveaways]
+    .sort((a, b) => Number(b.createdAt ? new Date(b.createdAt).getTime() : 0) - Number(a.createdAt ? new Date(a.createdAt).getTime() : 0))
+    .slice(0, 20)
+    .map(giveaway => {
+      const ended = giveaway.ended === true || giveaway.isEnded === true;
+      const channel = guild.channels.cache.get(String(giveaway.channelId || ''));
+      const messageId = String(giveaway.messageId || '');
+      const validMessageId = /^\d{17,20}$/.test(messageId);
+      const endTime = Number(giveaway.endsAt || giveaway.endTime || 0);
+      const status = ended ? 'Ended' : endTime > 0 && endTime <= Date.now() ? 'Awaiting finalization' : 'Active';
+      const link = validMessageId && /^\d{17,20}$/.test(String(giveaway.channelId || ''))
+        ? '<a href="https://discord.com/channels/' + encodeURIComponent(guild.id) + '/' + encodeURIComponent(giveaway.channelId) + '/' + encodeURIComponent(messageId) + '" target="_blank" rel="noopener noreferrer">Open giveaway ↗</a>'
+        : '<span class="muted small">Message link unavailable</span>';
+      const endButton = !ended && validMessageId
+        ? formButton(guild.id, 'giveaways/' + messageId + '/end', 'End giveaway now', session.csrfToken, 'secondary')
+        : '';
+      return '<article class="card"><div class="module-top"><strong>' + escapeHtml(giveaway.prize || 'Untitled giveaway') +
+        '</strong><span class="pill">' + status + '</span></div><div class="meta">Channel: ' +
+        escapeHtml(channel ? '#' + channel.name : 'Unavailable') + ' · Entries: ' + Number(giveaway.participants?.length || 0) +
+        ' · Winners: ' + Number(giveaway.winnerCount || 1) + '</div><div class="meta">Ends: ' +
+        escapeHtml(formatDate(endTime)) + '</div><div class="actions">' + link + endButton + '</div></article>';
+    }).join('');
+
+  const giveawaysSection =
+    '<section class="section-block" id="giveaways"><div class="section-heading"><div><div class="eyebrow">Community events</div><h2>Giveaways</h2><p>Create a giveaway and manage active contests.</p></div>' +
+    '<span class="pill">' + giveaways.length + ' stored</span></div>' +
+    '<div class="panel-card"><div class="panel-card-head"><div><h3>Create giveaway</h3><p>Uses the same giveaway engine and entry buttons as the Discord command.</p></div></div>' +
+    '<form method="post" action="/dashboard/server/' + encodeURIComponent(guild.id) + '/giveaways/create">' + csrfField(session.csrfToken) +
+    '<div class="form-grid">' +
+    '<div class="field"><label for="giveawayPrize">Prize</label><input id="giveawayPrize" name="prize" type="text" maxlength="256" required placeholder="Example: Nitro or game key"></div>' +
+    '<div class="field"><label for="giveawayDuration">Duration</label><input id="giveawayDuration" name="duration" type="text" maxlength="8" required placeholder="1h, 30m, 5d"></div>' +
+    '<div class="field"><label for="giveawayWinners">Number of winners</label><input id="giveawayWinners" name="winners" type="number" min="1" max="10" value="1" required></div>' +
+    giveawayChannelSelect('') +
+    '</div><div class="actions"><button class="btn" type="submit">Create giveaway</button></div></form></div>' +
+    (giveawayCards ? '<div class="grid section">' + giveawayCards + '</div>' :
+      '<div class="empty">No giveaways have been created on this server yet.</div>') +
+    '</section>';
+
+  const musicTitle = musicPlayer?.current?.info?.title || 'Nothing is playing';
+  const musicAuthor = musicPlayer?.current?.info?.author || '';
+  const musicQueueLength = Number(musicPlayer?.queue?.length || 0);
+  const musicVolume = Number.isFinite(Number(musicSession.volume)) ? Number(musicSession.volume) : 75;
+  const musicLoop = String(musicSession.loop || musicPlayer?.loop || 'none');
+  const musicNodes = client?.riffy?.nodeMap ? [...client.riffy.nodeMap.values()] : [];
+  const connectedMusicNodes = musicNodes.filter(node => node?.connected).length;
+  const musicSection =
+    '<section class="section-block" id="music"><div class="section-heading"><div><div class="eyebrow">Audio player</div><h2>Music</h2><p>Live player and Lavalink status for this Discord server.</p></div>' +
+    statePill(Boolean(musicPlayer?.current), musicPlayer?.paused ? 'Paused' : 'Playing', 'Idle') + '</div>' +
+    '<div class="panel-card"><div class="module-top"><div><h3>' + escapeHtml(musicTitle) + '</h3><p>' + escapeHtml(musicAuthor) + '</p></div>' +
+    '<span class="pill">' + (musicPlayer ? 'Player connected' : 'No active player') + '</span></div>' +
+    '<div class="metric-grid section">' +
+    statCard('Queue', String(musicQueueLength), 'Tracks waiting') +
+    statCard('Volume', musicVolume + '%', 'Current server music session') +
+    statCard('Loop', musicLoop, 'Current loop mode') +
+    statCard('Lavalink nodes', connectedMusicNodes + ' / ' + musicNodes.length, 'Connected nodes') +
+    '</div><p class="muted-line" style="margin-top:12px">Playback commands remain available in Discord. Lavalink node credentials are managed in hosting configuration and are never displayed here.</p></div></section>';
+
   const reactionRoleCards = reactionRoleMessages.map(record => {
     const channel = guild.channels.cache.get(String(record.channelId || ''));
     const roleEntries = record.roles && typeof record.roles === 'object' ? Object.entries(record.roles) : [];
@@ -577,6 +663,8 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Join to Create', 'Temporary voice room settings.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
     moduleCard('Reaction Roles', 'Saved self-service role menus.', reactionRoleMessages.length > 0, reactionRoleMessages.length + ' messages', 'Not configured', 'reactionroles') +
+    moduleCard('Giveaways', 'Stored giveaways and winner tools.', giveaways.length > 0, giveaways.length + ' stored', 'No giveaways', 'giveaways') +
+    moduleCard('Music', 'Player state and Lavalink nodes.', Boolean(musicPlayer?.current), 'Playing', 'Idle', 'music') +
     '</div><div class="notice" style="margin-top:13px">Modules without an existing server-settings API are not given fake switches here. Their command functionality remains available in Discord; this panel exposes the settings that the current backend can safely save.</div></section>';
 
   const system =
@@ -595,7 +683,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<div class="dashboard">' + sidebar +
     '<div class="content"><div class="content-header"><div><div class="eyebrow">BoberBot control panel</div><div class="muted small">Server administration</div></div>' +
     '<div class="account"><span>Signed in as ' + escapeHtml(displayName) + '</span>' + logoutForm(session.csrfToken) + '</div></div>' +
-    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + serverStatsSection + reactionRolesSection + loggingSection + verificationSection + modulesSection + system +
+    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + serverStatsSection + reactionRolesSection + giveawaysSection + musicSection + loggingSection + verificationSection + modulesSection + system +
     '</div></div>',
     guild.name + ' · BoberBot Dashboard'
   );
@@ -892,7 +980,7 @@ export function createDashboardRouter(client) {
     try {
       const access = await authorizeGuildRequest(client, req);
       if (access.error) return sendAccessError(res, access.error);
-      const [config, scan, welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles] = await Promise.all([
+      const [config, scan, welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles, giveaways] = await Promise.all([
         getGuildConfig(client, access.guild.id),
         getVerificationScanState(client, access.guild.id),
         getWelcomeConfig(client, access.guild.id),
@@ -904,10 +992,11 @@ export function createDashboardRouter(client) {
           logger.warn('Could not load Reaction Roles for dashboard', { guildId: access.guild.id, error: error.message });
           return [];
         }),
+        getGuildGiveaways(client, access.guild.id),
       ]);
       return res.status(200).type('html').send(renderServerDashboard(
         access.session, access.guild, config, scan, req.query.notice, client,
-        { welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles }
+        { welcome, leveling, applications, joinToCreate, serverCounters, reactionRoles, giveaways, musicPlayer: client.riffy?.players?.get(access.guild.id) || null, musicSession: getGuildMusicData(access.guild.id) }
       ));
     } catch (error) {
       logger.warn('Could not render dashboard server page', { error: error.message });
@@ -1205,6 +1294,110 @@ export function createDashboardRouter(client) {
     })
   );
 
+
+
+  router.post('/dashboard/server/:guildId/giveaways/create', (req, res) =>
+    handleProtectedPost(req, res, 'giveaway-create', async guild => {
+      const durationText = String(req.body?.duration || '').trim();
+      const prizeText = String(req.body?.prize || '').trim();
+      const winners = parseInteger(req.body, 'winners', 1, 10);
+      const channelId = String(req.body?.channelId || '').trim();
+      if (!durationText || durationText.length > 8 || winners === null || !/^\d{17,20}$/.test(channelId)) {
+        return 'giveaway-invalid';
+      }
+
+      let durationMs;
+      let prize;
+      try {
+        durationMs = parseGiveawayDuration(durationText);
+        prize = validatePrize(prizeText);
+        validateWinnerCount(winners);
+      } catch {
+        return 'giveaway-invalid';
+      }
+
+      const channel = guild.channels.cache.get(channelId);
+      if (!channel || channel.type !== ChannelType.GuildText) return 'giveaway-invalid';
+      const botMember = guild.members.me || await guild.members.fetchMe().catch(() => null);
+      const channelPermissions = botMember ? channel.permissionsFor(botMember) : null;
+      if (!channelPermissions?.has([PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
+        return 'unavailable';
+      }
+
+      const endTime = Date.now() + durationMs;
+      const giveawayData = {
+        messageId: 'placeholder',
+        channelId,
+        guildId: guild.id,
+        prize,
+        hostId: getSession(req)?.user?.id || 'dashboard',
+        endTime,
+        endsAt: endTime,
+        winnerCount: winners,
+        participants: [],
+        isEnded: false,
+        ended: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      const message = await channel.send({
+        content: '🎉 **NEW GIVEAWAY** 🎉',
+        embeds: [createGiveawayEmbed(giveawayData, 'active')],
+        components: [createGiveawayButtons(false)],
+      });
+      giveawayData.messageId = message.id;
+
+      const saved = await saveGiveaway(client, guild.id, giveawayData);
+      if (!saved) {
+        await message.delete().catch(() => null);
+        return 'failed';
+      }
+
+      return 'giveaway-created';
+    })
+  );
+
+  router.post('/dashboard/server/:guildId/giveaways/:messageId/end', (req, res) =>
+    handleProtectedPost(req, res, 'giveaway-end', async guild => {
+      const messageId = String(req.params.messageId || '');
+      if (!/^\d{17,20}$/.test(messageId)) return 'giveaway-invalid';
+
+      const stored = await getGuildGiveaways(client, guild.id);
+      const giveaway = stored.find(item => String(item.messageId) === messageId);
+      if (!giveaway || giveaway.ended === true || giveaway.isEnded === true) return 'giveaway-invalid';
+
+      const channel = guild.channels.cache.get(String(giveaway.channelId || '')) ||
+        await guild.channels.fetch(String(giveaway.channelId || '')).catch(() => null);
+      if (!channel || !channel.isTextBased?.() || !channel.messages?.fetch) return 'unavailable';
+
+      const message = await channel.messages.fetch(messageId).catch(() => null);
+      if (!message) return 'unavailable';
+
+      const result = await endGiveaway(client, giveaway, guild.id, getSession(req)?.user?.id || 'dashboard');
+      const updatedGiveaway = result.giveaway;
+      await message.edit({
+        content: '🎉 **GIVEAWAY ENDED** 🎉',
+        embeds: [createGiveawayEmbed(updatedGiveaway, 'ended', result.winners)],
+        components: [createGiveawayButtons(true)],
+      });
+      if (!(await saveGiveaway(client, guild.id, updatedGiveaway))) return 'failed';
+
+      const winnerMentions = result.winners.map(id => '<@' + id + '>').join(', ');
+      const announcement = result.winners.length
+        ? '🎉 CONGRATULATIONS ' + winnerMentions + '! You won the **' + updatedGiveaway.prize + '** giveaway! Please contact the host <@' + updatedGiveaway.hostId + '> to claim your prize.'
+        : 'The giveaway for **' + updatedGiveaway.prize + '** has ended with no valid entries.';
+      const winnerMessage = await channel.send({
+        content: announcement,
+        allowedMentions: { users: result.winners },
+      });
+      if (result.winners.length) {
+        updatedGiveaway.winnerPingMessageId = winnerMessage.id;
+        await saveGiveaway(client, guild.id, updatedGiveaway);
+      }
+
+      return 'giveaway-ended';
+    })
+  );
 
   router.post('/dashboard/server/:guildId/settings/serverstats', (req, res) =>
     handleProtectedPost(req, res, 'server-statistics-settings', async guild => {
