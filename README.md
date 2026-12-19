@@ -248,6 +248,48 @@ Notes:
 > `node scripts/migrate-keys.js --dry-run` (preview) or `node scripts/migrate-keys.js`.
 <a name="bot-intents"></a>
 
+## BoberBot Web Verification & Dashboard
+
+BoberBot can verify new members through a personal web link, Cloudflare Turnstile, and a one-time code delivered through Discord direct messages. Server administrators can manage this system from the web dashboard after signing in with Discord OAuth2.
+
+### Environment variables
+
+Add these variables to the hosting environment:
+
+| Variable | Value |
+|---|---|
+| `VERIFY_PUBLIC_URL` | Public HTTPS origin of the bot, for example `https://bot.example.com` |
+| `VERIFY_HOSTNAME` | The hostname from that URL only, without protocol or path |
+| `TURNSTILE_SITE_KEY` | Cloudflare Turnstile widget site key |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile widget secret key |
+| `VERIFY_CODE_SECRET` | Private random value with at least 32 characters |
+| `DISCORD_CLIENT_SECRET` | OAuth2 Client Secret from the same Discord application as `CLIENT_ID` |
+| `DASHBOARD_REDIRECT_URI` | `https://your-hostname/dashboard/callback` |
+
+Keep `TURNSTILE_SECRET_KEY`, `VERIFY_CODE_SECRET`, `DISCORD_CLIENT_SECRET`, and `DISCORD_TOKEN` private. Do not commit their values to the repository.
+
+### Discord OAuth2 setup
+
+1. Open the Discord Developer Portal and select the BoberBot application.
+2. Open **OAuth2** and add the exact callback URL configured in `DASHBOARD_REDIRECT_URI` to **Redirects**.
+3. Copy the application's **Client Secret** into `DISCORD_CLIENT_SECRET` in the hosting environment.
+4. Save the environment changes and restart the bot.
+
+The dashboard uses the existing `CLIENT_ID`; no separate Discord application or user password is required. OAuth2 requests only the `identify` and `guilds` scopes.
+
+### Configure and use
+
+1. Make sure the bot has **Manage Roles** and **Manage Channels**, and its highest role is above the `Verified` and `Unverified` roles.
+2. Run `/verify-auto-setup` once in each server to create or configure the verification channel, roles, permissions, and member scan.
+3. Run `/webverify-dashboard` and click **Web Dashboard Setup**.
+4. Sign in with Discord and select a server where your account has **Manage Server** or **Administrator** permission and BoberBot is installed.
+
+The web dashboard provides the same day-to-day controls as the Discord admin panel: pause/resume, verification settings, member rescan, link resend, verification-message cleanup, and statistics. The first role/channel setup remains a one-time Discord action.
+
+### CORS
+
+Cross-origin browser access is disabled by default. Keep `CORS_ORIGIN` empty unless an external frontend specifically needs access; when required, set it to an explicit comma-separated origin allowlist. The dashboard and verification pages are served from the bot's own origin and do not need wildcard CORS.
+
 ## Required Bot Intents
 TitanBot requires the following Discord intents:
 - **Guilds**
