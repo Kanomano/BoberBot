@@ -12,6 +12,16 @@ export default {
     async execute(interaction, config, client) {
         const guild = interaction.guild;
 
+        // The legacy self-verify command must not bypass the web flow.
+        if (config?.verification?.enabled && config.verification.mode === 'web') {
+            return await InteractionHelper.safeReply(interaction, {
+                content: config.verification.web?.enabled
+                    ? 'This server uses secure web verification. Open **#verify** and press **Start verification** to continue.'
+                    : 'Web verification is temporarily paused. Please contact a server administrator.',
+                flags: MessageFlags.Ephemeral
+            });
+        }
+
         const result = await verifyUser(client, guild.id, interaction.user.id, {
             source: 'command_self',
             moderatorId: null
