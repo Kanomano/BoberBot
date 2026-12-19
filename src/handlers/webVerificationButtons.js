@@ -62,6 +62,56 @@ async function startPersonalLink(interaction, client) {
   }
 }
 
+
+async function toggleVerification(interaction, client) {
+  if (!isAdmin(interaction)) {
+    return interaction.reply({ content: 'Manage Server permission is required.', flags: MessageFlags.Ephemeral });
+  }
+
+  await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
+  try {
+    const current = await getGuildConfig(client, interaction.guild.id);
+    const verification = current.verification || {};
+    const settings = getVerificationWebSettings(current);
+    const nextEnabled = !settings.enabled;
+
+    current.verification = {
+      ...verification,
+      enabled: true,
+      mode: 'web',
+      web: { ...settings, enabled: nextEnabled },
+    };
+    await setGuildConfig(client, interaction.guild.id, current);
+
+    if (!nextEnabled) {
+      return InteractionHelper.safeEditReply(interaction, {
+        content: [
+          '**Web verification paused.**',
+          'New members will still receive the Unverified role, but the bot will not issue new links.',
+          'Existing verification links and codes remain valid until they expire.',
+          'Press **Pause / Resume** again to resume and resend links to members who still have Unverified.',
+        ].join('\n'),
+      });
+    }
+
+    const scan = await startVerificationMemberScan(client, interaction.guild, { resendOnly: true });
+    return InteractionHelper.safeEditReply(interaction, {
+      content: scan.started
+        ? '**Web verification resumed.** A background task is sending fresh links to members who still have Unverified.'
+        : '**Web verification resumed.** A member scan is already running; check Statistics for progress.',
+    });
+  } catch (error) {
+    logger.error('Could not toggle BoberBot web verification', {
+      guildId: interaction.guild.id,
+      userId: interaction.user.id,
+      error: error.message,
+    });
+    return InteractionHelper.safeEditReply(interaction, {
+      content: 'The verification setting could not be changed. Please try again or check the logs.',
+    });
+  }
+}
+
 async function showSettings(interaction, client) {
   if (!isAdmin(interaction)) {
     return interaction.reply({ content: 'Manage Server permission is required.', flags: MessageFlags.Ephemeral });
@@ -128,6 +178,7 @@ async function showStats(interaction, client) {
 export default [
   { name: 'webverify_start', execute: startPersonalLink },
   { name: 'webverify_admin_settings', execute: showSettings },
+  { name: 'webverify_admin_toggle', execute: toggleVerification },
   { name: 'webverify_admin_rescan', execute: (interaction, client) => startScan(interaction, client, false) },
   { name: 'webverify_admin_resend', execute: (interaction, client) => startScan(interaction, client, true) },
   { name: 'webverify_admin_stats', execute: showStats },
