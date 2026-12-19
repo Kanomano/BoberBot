@@ -248,8 +248,7 @@ async function registerGuildDashboardCommand(client, clientId) {
     }
 
     if (!client.isReady()) {
-        logger.warn('Discord client is not ready; skipping guild dashboard command registration.');
-        return;
+        await new Promise(resolve => client.once('clientReady', resolve));
     }
 
     const guilds = client.guilds.cache;
