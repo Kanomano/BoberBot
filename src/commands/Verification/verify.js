@@ -51,7 +51,7 @@ function publicPanel() {
   };
 }
 
-function adminPanel(guild, settings, scan, restrictions) {
+function adminPanel(guild, settings, scan, restrictions = null) {
   const scanText = scan?.status === 'running'
     ? 'Running · ' + scan.processed + ' processed'
     : scan?.status === 'completed'
@@ -71,7 +71,7 @@ function adminPanel(guild, settings, scan, restrictions) {
         { name: 'Code attempts', value: String(settings.maxCodeAttempts), inline: true },
         { name: 'Member scan', value: scanText, inline: false },
         { name: 'Last scan summary', value: scan ? 'Verified: ' + scan.verified + ' · Unverified: ' + scan.unverified + ' · DMs sent: ' + scan.dmsSent + ' · DMs failed: ' + scan.dmsFailed + ' · Verification DMs deleted: ' + (scan.deletedDms || 0) : 'No scan data yet', inline: false },
-        { name: 'Channel restrictions', value: restrictions.changed + ' updated · ' + restrictions.failed + ' failed', inline: false },
+        { name: 'Channel restrictions', value: restrictions ? restrictions.changed + ' updated · ' + restrictions.failed + ' failed during setup' : 'Configured during setup', inline: false },
       )
       .setFooter({ text: 'Manage Server permission required for controls.' })],
     components: [
@@ -107,6 +107,18 @@ async function protectExistingChannels(guild, verifyChannel, unverifiedRole) {
     }
   }
   return { changed, failed };
+}
+
+export async function buildVerificationAdminPanel(client, guild) {
+  const current = await getGuildConfig(client, guild.id);
+  const verification = current?.verification;
+  if (!verification?.enabled || verification.mode !== 'web') {
+    return null;
+  }
+
+  const settings = getVerificationWebSettings(current);
+  const scan = await getVerificationScanState(client, guild.id);
+  return adminPanel(guild, settings, scan, null);
 }
 
 export default {
