@@ -3,7 +3,7 @@ import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
 } from 'discord.js';
 import { getGuildConfig, setGuildConfig } from '../../services/config/guildConfig.js';
-import { getVerificationWebSettings, startVerificationMemberScan } from '../../services/webVerificationService.js';
+import { getVerificationWebSettings, getVerificationScanState, startVerificationMemberScan } from '../../services/webVerificationService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { logger } from '../../utils/logger.js';
 
@@ -12,7 +12,12 @@ function validateEnvironment() {
   const missing = required.filter(name => !process.env[name]?.trim());
   if (missing.length) throw new Error('Missing environment variables: ' + missing.join(', ') + '. Add them in your hosting panel and restart the bot.');
   if (process.env.VERIFY_CODE_SECRET.length < 32) throw new Error('VERIFY_CODE_SECRET must contain at least 32 characters.');
-  if (new URL(process.env.VERIFY_PUBLIC_URL).protocol !== 'https:') throw new Error('VERIFY_PUBLIC_URL must start with https://.');
+  const publicUrl = new URL(process.env.VERIFY_PUBLIC_URL);
+  if (publicUrl.protocol !== 'https:') throw new Error('VERIFY_PUBLIC_URL must start with https://.');
+  const verifyHostname = process.env.VERIFY_HOSTNAME?.trim();
+  if (!verifyHostname || verifyHostname.toLowerCase() !== publicUrl.hostname.toLowerCase()) {
+    throw new Error('VERIFY_HOSTNAME must exactly match the hostname in VERIFY_PUBLIC_URL, without https:// or a path.');
+  }
 }
 
 async function findOrCreateRole(guild, existingId, name, color) {
@@ -197,8 +202,13 @@ export default {
       current.verification.messageId = panelMessage.id;
       await setGuildConfig(client, guild.id, current);
 
-      const scan = await startVerificationMemberScan(client, guild);
-      const scanState = scan.state || await client.db.get('webverify:scan:' + guild.id, null);
+      const previousScan = await getVerificationScanState(client, guild.id);
+      const scan = previousScan
+        ? (previousScan.status === 'running'
+          ? await startVerificationMemberScan(client, guild, { resume: true })
+          : { started: false, state: previousScan, reason: 'scan_already_recorded' })
+        : await startVerificationMemberScan(client, guild);
+      const scanState = scan.state || previousScan || await getVerificationScanState(client, guild.id);
       await InteractionHelper.safeEditReply(interaction, {
         content: scan.started
           ? 'Verification configured. The existing-member scan is running in the background.'
