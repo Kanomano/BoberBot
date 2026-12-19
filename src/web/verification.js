@@ -88,7 +88,8 @@ export function createVerificationRouter(client) {
 
   const requestWindows = new Map();
   router.use((req, res, next) => {
-    const key = String(req.ip || 'unknown');
+    const tokenInPath = req.path.match(/\/(?:api\/)?verify\/([^/]+)/)?.[1];
+    const key = tokenInPath ? 'token:' + tokenInPath : String(req.ip || 'unknown');
     const now = Date.now();
     const window = (requestWindows.get(key) || []).filter(timestamp => timestamp > now - 60000);
     if (window.length >= 30) return res.status(429).json({ success: false, reason: 'rate_limited' });
