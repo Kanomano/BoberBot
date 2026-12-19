@@ -11,6 +11,16 @@ import {
   startVerificationMemberScan,
 } from '../services/webVerificationService.js';
 import { logger } from '../utils/logger.js';
+import {
+  getWelcomeConfig,
+  saveWelcomeConfig,
+  getLevelingConfig,
+  saveLevelingConfig,
+  getApplicationSettings,
+  saveApplicationSettings,
+  getJoinToCreateConfig,
+  saveJoinToCreateConfig,
+} from '../utils/database.js';
 
 const OAUTH_STATES = new Map();
 const DASHBOARD_SESSIONS = new Map();
@@ -169,6 +179,10 @@ function getNotice(key) {
     'saved-general': ['success', 'Moderation settings saved.'],
     'saved-community': ['success', 'Community settings saved.'],
     'saved-logging': ['success', 'Logging and ticket settings saved.'],
+
+    'saved-leveling': ['success', 'Leveling settings saved.'],
+    'saved-applications': ['success', 'Application settings saved.'],
+    'saved-voice': ['success', 'Join-to-create settings saved.'],
     paused: ['success', 'Verification paused. Existing links remain valid until they expire.'],
     resumed: ['success', 'Verification resumed. Fresh links are being sent to members who still need verification.'],
     scan: ['success', 'Member rescan started. Progress appears in Statistics.'],
@@ -191,8 +205,12 @@ function formButton(guildId, action, label, csrfToken, style, dangerous = false)
     '<button class="btn ' + style + '" type="submit">' + label + '</button></form>';
 }
 
-function renderServerDashboard(session, guild, config, scan, noticeKey, client) {
+function renderServerDashboard(session, guild, config, scan, noticeKey, client, modules = {}) {
   const verification = config?.verification || {};
+  const welcomeConfig = modules.welcome || {};
+  const levelingConfig = modules.leveling || {};
+  const applicationSettings = modules.applications || {};
+  const joinToCreateConfig = modules.joinToCreate || {};
   const verificationSettings = getVerificationWebSettings(config);
   const verificationConfigured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
   const verificationEnabled = verificationConfigured && verificationSettings.enabled !== false;
@@ -203,6 +221,8 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
   const verifiedRoleObject = verifiedRole ? guild.roles.cache.get(verifiedRole) : null;
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
 
+  const voiceChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 2).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+  const categoryChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 4).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const textChannels = [...guild.channels.cache.values()]
     .filter(channel => typeof channel?.isTextBased === 'function' && channel.isTextBased() && !(channel.isThread?.()))
     .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
@@ -217,6 +237,25 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     ).join('');
     return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) + '</label><select id="' +
       escapeHtml(name) + '" name="' + escapeHtml(name) + '"><option value="">Not configured</option>' + options + '</select></div>';
+  };
+  const voiceChannelSelect = (name, label, selectedValues = []) => {
+    const selected = Array.isArray(selectedValues) ? selectedValues : [];
+    const options = voiceChannels.map(channel =>
+      '<option value="' + escapeHtml(channel.id) + '"' + (selected.includes(channel.id) ? ' selected' : '') + '>' +
+      escapeHtml(channel.name) + '</option>'
+    ).join('');
+    return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) +
+      '</label><select id="' + escapeHtml(name) + '" name="' + escapeHtml(name) +
+      '" multiple size="4">' + options + '</select><span class="meta">Use Ctrl or Command to select multiple trigger channels.</span></div>';
+  };
+  const categorySelect = (name, label, selected) => {
+    const options = categoryChannels.map(channel =>
+      '<option value="' + escapeHtml(channel.id) + '"' + (channel.id === selected ? ' selected' : '') + '>' +
+      escapeHtml(channel.name) + '</option>'
+    ).join('');
+    return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) +
+      '</label><select id="' + escapeHtml(name) + '" name="' + escapeHtml(name) +
+      '"><option value="">No category</option>' + options + '</select></div>';
   };
   const roleSelect = (name, label, selected) => {
     const options = assignableRoles.map(role =>
@@ -264,10 +303,13 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
   const logging = config?.logging || {};
   const loggingChannels = logging.channels || {};
   const ticketLogging = config?.ticketLogging || {};
-  const welcomeConfigured = Boolean(config?.welcomeChannel);
+  const welcomeConfigured = Boolean(welcomeConfig.enabled && welcomeConfig.channelId);
+  const levelingConfigured = Boolean(levelingConfig.enabled);
+  const joinToCreateConfigured = Boolean(joinToCreateConfig.enabled && Array.isArray(joinToCreateConfig.triggerChannels) && joinToCreateConfig.triggerChannels.length);
+  
   const moderationConfigured = Boolean(config?.modRole || config?.adminRole);
   const ticketConfigured = Boolean(ticketLogging.lifecycleChannelId || ticketLogging.transcriptChannelId);
-  const applicationsConfigured = Boolean(loggingChannels.applications);
+  const applicationsConfigured = Boolean(applicationSettings.enabled && applicationSettings.applicationChannelId);
   const birthdayConfigured = Boolean(config?.birthdayChannelId);
   const verificationStatus = verificationConfigured && verificationEnabled;
 
@@ -319,7 +361,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
 
   const styles =
     '<style>' +
-    'body{padding:18px}main{width:min(100%,1500px);padding:20px;background:#0b1424;border-color:#263852}.dashboard{display:grid;grid-template-columns:230px minmax(0,1fr);gap:20px;align-items:start}.sidebar{position:sticky;top:16px;padding:17px;border:1px solid #293750;border-radius:17px;background:#0e1a2c}.side-brand{display:flex;align-items:center;gap:10px;padding:3px 4px 18px;border-bottom:1px solid #26364f}.side-logo{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#233e70;font-size:21px}.side-brand strong{display:block}.side-brand span{font-size:11px;color:#8ea2c0}.side-nav{display:grid;gap:5px;margin-top:16px}.side-nav a{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:#adbed8;text-decoration:none;font-size:13px;font-weight:650}.side-nav a:hover,.side-nav a:focus{background:#1b2c47;color:#fff}.side-nav .nav-icon{width:19px;text-align:center;font-size:15px}.side-footer{margin-top:18px;padding-top:14px;border-top:1px solid #26364f}.content{min-width:0}.content-header{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-bottom:20px}.account{display:flex;align-items:center;gap:9px;color:#9eb0ca;font-size:12px}.hero{padding:22px;border:1px solid #2b4263;border-radius:17px;background:radial-gradient(ellipse at 90% 0%,#1d3760 0,#12233b 52%,#101b2c 100%);margin-bottom:17px}.hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}.hero h1{margin:5px 0 8px;font-size:clamp(26px,4vw,36px)}.hero p{margin:0;color:#aabbd4}.section-block{scroll-margin-top:16px;margin-top:22px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}.section-heading h2{margin:4px 0 0;font-size:20px}.section-heading p{margin:5px 0 0;color:#92a5c1;font-size:13px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{min-width:0}.metric .value{font-size:24px}.metric .meta{min-height:17px}.compact-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.module-card{display:block;padding:15px;border:1px solid #293750;border-radius:13px;background:#101b2e;text-decoration:none;color:#edf2ff;transition:background .15s,border-color .15s}.module-card:hover{background:#14243a;border-color:#48658e}.module-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.module-card p{margin:9px 0 12px;color:#9badc8;font-size:12px;line-height:1.55}.module-link{font-size:12px;font-weight:700;color:#9bc0ff}.pill{white-space:nowrap}.panel-card{padding:18px;border:1px solid #293750;border-radius:14px;background:#101b2e;margin-top:12px}.panel-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}.panel-card h3{margin:0 0 5px}.panel-card p{margin:0;color:#9badc8;font-size:12px;line-height:1.6}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-card .actions{margin-top:14px}.panel-card form .actions form{margin:0}.danger-panel{border-color:#66404b}.danger-panel form{margin-top:14px}.muted-line{color:#91a2bd;font-size:12px;line-height:1.6}.quick-actions{display:flex;gap:8px;flex-wrap:wrap}.section-anchor{height:1px;scroll-margin-top:15px}.overview-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,.7fr);gap:12px}.info-list{display:grid;gap:10px}.info-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid #26364f;font-size:13px}.info-row:last-child{padding:0;border:0}.info-row span:first-child{color:#91a2bd}.empty{margin-top:10px}@media(max-width:1000px){.dashboard{grid-template-columns:190px minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:720px){body{padding:8px}main{padding:12px}.dashboard{grid-template-columns:1fr}.sidebar{position:static}.side-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.content-header{margin-top:2px}.module-grid,.overview-grid,.form-grid{grid-template-columns:1fr}.hero{padding:17px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
+    'body{padding:18px}main{width:min(100%,1500px);padding:20px;background:#0b1424;border-color:#263852}.dashboard{display:grid;grid-template-columns:230px minmax(0,1fr);gap:20px;align-items:start}.sidebar{position:sticky;top:16px;padding:17px;border:1px solid #293750;border-radius:17px;background:#0e1a2c}.side-brand{display:flex;align-items:center;gap:10px;padding:3px 4px 18px;border-bottom:1px solid #26364f}.side-logo{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#233e70;font-size:21px}.side-brand strong{display:block}.side-brand span{font-size:11px;color:#8ea2c0}.side-nav{display:grid;gap:5px;margin-top:16px}.side-nav a{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:#adbed8;text-decoration:none;font-size:13px;font-weight:650}.side-nav a:hover,.side-nav a:focus{background:#1b2c47;color:#fff}.side-nav .nav-icon{width:19px;text-align:center;font-size:15px}.side-footer{margin-top:18px;padding-top:14px;border-top:1px solid #26364f}.content{min-width:0}.content-header{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-bottom:20px}.account{display:flex;align-items:center;gap:9px;color:#9eb0ca;font-size:12px}.hero{padding:22px;border:1px solid #2b4263;border-radius:17px;background:radial-gradient(ellipse at 90% 0%,#1d3760 0,#12233b 52%,#101b2c 100%);margin-bottom:17px}.hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}.hero h1{margin:5px 0 8px;font-size:clamp(26px,4vw,36px)}.hero p{margin:0;color:#aabbd4}.section-block{scroll-margin-top:16px;margin-top:22px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}.section-heading h2{margin:4px 0 0;font-size:20px}.section-heading p{margin:5px 0 0;color:#92a5c1;font-size:13px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{min-width:0}.metric .value{font-size:24px}.metric .meta{min-height:17px}.compact-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.module-card{display:block;padding:15px;border:1px solid #293750;border-radius:13px;background:#101b2e;text-decoration:none;color:#edf2ff;transition:background .15s,border-color .15s}.module-card:hover{background:#14243a;border-color:#48658e}.module-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.module-card p{margin:9px 0 12px;color:#9badc8;font-size:12px;line-height:1.55}.module-link{font-size:12px;font-weight:700;color:#9bc0ff}.pill{white-space:nowrap}.panel-card{padding:18px;border:1px solid #293750;border-radius:14px;background:#101b2e;margin-top:12px}.panel-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}.panel-card h3{margin:0 0 5px}.panel-card p{margin:0;color:#9badc8;font-size:12px;line-height:1.6}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.field-wide{grid-column:1/-1}.field select[multiple]{min-height:110px}.panel-card .actions{margin-top:14px}.panel-card form .actions form{margin:0}.danger-panel{border-color:#66404b}.danger-panel form{margin-top:14px}.muted-line{color:#91a2bd;font-size:12px;line-height:1.6}.quick-actions{display:flex;gap:8px;flex-wrap:wrap}.section-anchor{height:1px;scroll-margin-top:15px}.overview-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,.7fr);gap:12px}.info-list{display:grid;gap:10px}.info-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid #26364f;font-size:13px}.info-row:last-child{padding:0;border:0}.info-row span:first-child{color:#91a2bd}.empty{margin-top:10px}@media(max-width:1000px){.dashboard{grid-template-columns:190px minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:720px){body{padding:8px}main{padding:12px}.dashboard{grid-template-columns:1fr}.sidebar{position:static}.side-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.content-header{margin-top:2px}.module-grid,.overview-grid,.form-grid{grid-template-columns:1fr}.hero{padding:17px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
     '</style>';
 
   const sidebar =
@@ -328,6 +370,9 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     '<a href="#overview"><span class="nav-icon">⌂</span>Overview</a>' +
     '<a href="#moderation"><span class="nav-icon">◈</span>Moderation</a>' +
     '<a href="#community"><span class="nav-icon">✦</span>Community</a>' +
+    '<a href="#leveling"><span class="nav-icon">★</span>Leveling</a>' +
+    '<a href="#applications"><span class="nav-icon">▣</span>Applications</a>' +
+    '<a href="#voice"><span class="nav-icon">♫</span>Voice rooms</a>' +
     '<a href="#logging"><span class="nav-icon">▤</span>Logging & tickets</a>' +
     '<a href="#verification"><span class="nav-icon">✓</span>Verification</a>' +
     '<a href="#modules"><span class="nav-icon">▦</span>Modules</a>' +
@@ -352,7 +397,9 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     moduleCard('Logging', 'Audit and application event destinations.', Boolean(logging.enabled), 'Enabled', 'Disabled', 'logging') +
     moduleCard('Tickets', 'Ticket lifecycle and transcript channels.', ticketConfigured, 'Configured', 'Needs setup', 'logging') +
     moduleCard('Verification', 'Web verification and member onboarding.', verificationStatus, 'Enabled', verificationConfigured ? 'Paused' : 'Not set up', 'verification') +
-    moduleCard('Applications', 'Application log channel configuration.', applicationsConfigured, 'Configured', 'Needs setup', 'logging') +
+    moduleCard('Applications', 'Application workflow and review settings.', applicationsConfigured, 'Enabled', 'Disabled', 'applications') +
+    moduleCard('Leveling', 'XP and level-up configuration.', levelingConfigured, 'Enabled', 'Disabled', 'leveling') +
+    moduleCard('Join to Create', 'Temporary voice rooms.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     '</div></div><div class="panel-card"><div class="eyebrow">Live status</div><h2>Bot connection</h2><div class="info-list">' +
     '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
     '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
@@ -372,16 +419,69 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     formClose('Save moderation settings') + '</div></section>';
 
   const community =
-    '<section class="section-block" id="community"><div class="section-heading"><div><div class="eyebrow">Member experience</div><h2>Community settings</h2><p>Configure welcome messages, automatic roles and birthday announcements.</p></div>' +
-    statePill(welcomeConfigured || Boolean(config?.autoRole) || birthdayConfigured, 'Configured', 'Needs setup') + '</div>' +
+    '<section class="section-block" id="community"><div class="section-heading"><div><div class="eyebrow">Member experience</div><h2>Welcome & community</h2><p>Configure welcome messages, goodbye messages and member roles.</p></div>' +
+    statePill(welcomeConfigured, 'Welcome enabled', 'Welcome disabled') + '</div>' +
     '<div class="panel-card">' + formOpen('community') +
     '<div class="form-grid">' +
-    channelSelect('welcomeChannel', 'Welcome channel', config?.welcomeChannel || '') +
+    choiceSelect('welcomeEnabled', 'Welcome messages', Boolean(welcomeConfig.enabled)) +
+    channelSelect('welcomeChannel', 'Welcome channel', welcomeConfig.channelId || '') +
+    choiceSelect('welcomePing', 'Mention the new member', Boolean(welcomeConfig.welcomePing)) +
+    '<div class="field field-wide"><label for="welcomeMessage">Welcome message</label><textarea id="welcomeMessage" name="welcomeMessage" rows="3" maxlength="1000" placeholder="Welcome {user} to {server}!">' +
+    escapeHtml(welcomeConfig.welcomeMessage || '') + '</textarea><span class="meta">Supported placeholders depend on the welcome module.</span></div>' +
+    choiceSelect('goodbyeEnabled', 'Goodbye messages', Boolean(welcomeConfig.goodbyeEnabled)) +
+    channelSelect('goodbyeChannel', 'Goodbye channel', welcomeConfig.goodbyeChannelId || '') +
+    choiceSelect('goodbyePing', 'Mention the departing member', Boolean(welcomeConfig.goodbyePing)) +
+    '<div class="field field-wide"><label for="leaveMessage">Goodbye message</label><textarea id="leaveMessage" name="leaveMessage" rows="2" maxlength="1000">' +
+    escapeHtml(welcomeConfig.leaveMessage || '') + '</textarea></div>' +
     roleSelect('autoRole', 'Automatic member role', config?.autoRole || '') +
     channelSelect('birthdayChannelId', 'Birthday announcement channel', config?.birthdayChannelId || '') +
-    '<div class="field field-wide"><label for="welcomeMessage">Welcome message</label><textarea id="welcomeMessage" name="welcomeMessage" rows="3" maxlength="1000" placeholder="Welcome {user} to {server}!">' +
-    escapeHtml(config?.welcomeMessage || '') + '</textarea><span class="meta">Use {user} and {server} placeholders supported by the bot.</span></div>' +
     '</div>' + formClose('Save community settings') + '</div></section>';
+
+  const levelingSection =
+    '<section class="section-block" id="leveling"><div class="section-heading"><div><div class="eyebrow">Engagement</div><h2>Leveling</h2><p>Configure XP earning, cooldowns and level-up announcements.</p></div>' +
+    statePill(levelingConfigured, 'Enabled', 'Disabled') + '</div>' +
+    '<div class="panel-card">' + formOpen('leveling') +
+    '<div class="form-grid">' +
+    choiceSelect('levelingEnabled', 'Leveling system', Boolean(levelingConfig.enabled)) +
+    '<div class="field"><label for="xpPerMessage">XP per message (1–1000)</label><input id="xpPerMessage" name="xpPerMessage" type="number" min="1" max="1000" required value="' + Number(levelingConfig.xpPerMessage ?? 10) + '"></div>' +
+    '<div class="field"><label for="xpPerMinute">XP per minute (0–1000)</label><input id="xpPerMinute" name="xpPerMinute" type="number" min="0" max="1000" required value="' + Number(levelingConfig.xpPerMinute ?? 60) + '"></div>' +
+    choiceSelect('cooldownEnabled', 'XP cooldown', levelingConfig.cooldownEnabled !== false) +
+    choiceSelect('messageLengthMultiplier', 'Message length multiplier', levelingConfig.messageLengthMultiplier !== false) +
+    choiceSelect('levelUpMessages', 'Level-up announcements', levelingConfig.levelUpMessages !== false) +
+    channelSelect('levelUpChannel', 'Level-up channel', levelingConfig.levelUpChannel || '') +
+    '</div>' + formClose('Save leveling settings') + '</div></section>';
+
+  const applicationsSection =
+    '<section class="section-block" id="applications"><div class="section-heading"><div><div class="eyebrow">Member onboarding</div><h2>Applications</h2><p>Configure the application channel, review logs and retention periods.</p></div>' +
+    statePill(applicationsConfigured, 'Enabled', 'Disabled') + '</div>' +
+    '<div class="panel-card">' + formOpen('applications') +
+    '<div class="form-grid">' +
+    choiceSelect('applicationsEnabled', 'Applications system', Boolean(applicationSettings.enabled)) +
+    channelSelect('applicationChannelId', 'Application channel', applicationSettings.applicationChannelId || '') +
+    channelSelect('applicationLogChannelId', 'Application review log channel', applicationSettings.logChannelId || '') +
+    '<div class="field"><label for="minAccountAge">Minimum account age (days)</label><input id="minAccountAge" name="minAccountAge" type="number" min="0" max="3650" required value="' + Number(applicationSettings.minAccountAge ?? 0) + '"></div>' +
+    '<div class="field"><label for="maxApplications">Maximum applications</label><input id="maxApplications" name="maxApplications" type="number" min="1" max="10" required value="' + Number(applicationSettings.maxApplications ?? 1) + '"></div>' +
+    '<div class="field"><label for="applicationCooldown">Cooldown (days)</label><input id="applicationCooldown" name="applicationCooldown" type="number" min="0" max="3650" required value="' + Number(applicationSettings.cooldown ?? 7) + '"></div>' +
+    choiceSelect('allowMultipleApplications', 'Allow multiple applications', Boolean(applicationSettings.allowMultipleApplications)) +
+    choiceSelect('requireVerification', 'Require verified account', Boolean(applicationSettings.requireVerification)) +
+    '<div class="field"><label for="pendingRetentionDays">Pending application retention (days)</label><input id="pendingRetentionDays" name="pendingRetentionDays" type="number" min="1" max="3650" required value="' + Number(applicationSettings.pendingApplicationRetentionDays ?? 30) + '"></div>' +
+    '<div class="field"><label for="reviewedRetentionDays">Reviewed application retention (days)</label><input id="reviewedRetentionDays" name="reviewedRetentionDays" type="number" min="1" max="3650" required value="' + Number(applicationSettings.reviewedApplicationRetentionDays ?? 14) + '"></div>' +
+    '<div class="field field-wide"><label for="customWelcomeMessage">Application welcome message</label><textarea id="customWelcomeMessage" name="customWelcomeMessage" rows="2" maxlength="1000">' +
+    escapeHtml(applicationSettings.customWelcomeMessage || '') + '</textarea></div>' +
+    '</div>' + formClose('Save application settings') + '</div></section>';
+
+  const voiceSection =
+    '<section class="section-block" id="voice"><div class="section-heading"><div><div class="eyebrow">Voice channels</div><h2>Join to Create</h2><p>Configure temporary voice rooms and their trigger channels.</p></div>' +
+    statePill(joinToCreateConfigured, 'Enabled', 'Disabled') + '</div>' +
+    '<div class="panel-card">' + formOpen('voice') +
+    '<div class="form-grid">' +
+    choiceSelect('joinToCreateEnabled', 'Join to Create system', Boolean(joinToCreateConfig.enabled)) +
+    voiceChannelSelect('triggerChannels', 'Trigger voice channels', joinToCreateConfig.triggerChannels || []) +
+    categorySelect('categoryId', 'Temporary channel category', joinToCreateConfig.categoryId || '') +
+    textInput('channelNameTemplate', 'Channel name template', joinToCreateConfig.channelNameTemplate || "{username}'s Room", 100, "{username}'s Room") +
+    '<div class="field"><label for="userLimit">Default user limit (0 = unlimited)</label><input id="userLimit" name="userLimit" type="number" min="0" max="99" required value="' + Number(joinToCreateConfig.userLimit ?? 0) + '"></div>' +
+    '</div><p class="muted-line" style="margin-top:12px">Only voice channels from this server can be used as triggers, and only category channels can be selected as the destination category.</p>' +
+    formClose('Save voice settings') + '</div></section>';
 
   const loggingSection =
     '<section class="section-block" id="logging"><div class="section-heading"><div><div class="eyebrow">Audit trail & support</div><h2>Logging and tickets</h2><p>Choose channels used by existing logging and ticket services.</p></div>' +
@@ -412,6 +512,9 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     moduleCard('Ticket transcripts', 'Transcript and ticket lifecycle destinations.', ticketConfigured, 'Configured', 'Needs setup', 'logging') +
     moduleCard('Web verification', 'Web-based member verification.', verificationConfigured, 'Configured', 'Not set up', 'verification') +
     moduleCard('Discord commands', 'Commands currently loaded by the bot.', commandCount > 0, commandCount + ' loaded', 'No commands loaded', 'system') +
+    moduleCard('Leveling', 'XP, cooldown and level-up settings.', levelingConfigured, 'Enabled', 'Disabled', 'leveling') +
+    moduleCard('Applications', 'Application workflow and retention settings.', applicationsConfigured, 'Enabled', 'Disabled', 'applications') +
+    moduleCard('Join to Create', 'Temporary voice room settings.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
     '</div><div class="notice" style="margin-top:13px">Modules without an existing server-settings API are not given fake switches here. Their command functionality remains available in Discord; this panel exposes the settings that the current backend can safely save.</div></section>';
 
   const system =
@@ -430,7 +533,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client) 
     '<div class="dashboard">' + sidebar +
     '<div class="content"><div class="content-header"><div><div class="eyebrow">BoberBot control panel</div><div class="muted small">Server administration</div></div>' +
     '<div class="account"><span>Signed in as ' + escapeHtml(displayName) + '</span>' + logoutForm(session.csrfToken) + '</div></div>' +
-    noticeMarkup + overview + moderation + community + loggingSection + verificationSection + modulesSection + system +
+    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + loggingSection + verificationSection + modulesSection + system +
     '</div></div>',
     guild.name + ' · BoberBot Dashboard'
   );
@@ -727,10 +830,17 @@ export function createDashboardRouter(client) {
     try {
       const access = await authorizeGuildRequest(client, req);
       if (access.error) return sendAccessError(res, access.error);
-      const config = await getGuildConfig(client, access.guild.id);
-      const scan = await getVerificationScanState(client, access.guild.id);
+      const [config, scan, welcome, leveling, applications, joinToCreate] = await Promise.all([
+        getGuildConfig(client, access.guild.id),
+        getVerificationScanState(client, access.guild.id),
+        getWelcomeConfig(client, access.guild.id),
+        getLevelingConfig(client, access.guild.id),
+        getApplicationSettings(client, access.guild.id),
+        getJoinToCreateConfig(client, access.guild.id),
+      ]);
       return res.status(200).type('html').send(renderServerDashboard(
-        access.session, access.guild, config, scan, req.query.notice, client
+        access.session, access.guild, config, scan, req.query.notice, client,
+        { welcome, leveling, applications, joinToCreate }
       ));
     } catch (error) {
       logger.warn('Could not render dashboard server page', { error: error.message });
@@ -797,13 +907,20 @@ export function createDashboardRouter(client) {
     })
   );
 
+
   router.post('/dashboard/server/:guildId/settings/community', (req, res) =>
     handleProtectedPost(req, res, 'community-settings', async guild => {
       const current = await getGuildConfig(client, guild.id);
       const welcomeChannelId = String(req.body?.welcomeChannel || '').trim();
+      const goodbyeChannelId = String(req.body?.goodbyeChannel || '').trim();
       const birthdayChannelId = String(req.body?.birthdayChannelId || '').trim();
       const autoRoleId = String(req.body?.autoRole || '').trim();
       const welcomeMessage = String(req.body?.welcomeMessage ?? '');
+      const leaveMessage = String(req.body?.leaveMessage ?? '');
+      const welcomeEnabled = String(req.body?.welcomeEnabled || '');
+      const goodbyeEnabled = String(req.body?.goodbyeEnabled || '');
+      const welcomePing = String(req.body?.welcomePing || '');
+      const goodbyePing = String(req.body?.goodbyePing || '');
 
       const validTextChannel = id => {
         if (!id) return true;
@@ -818,15 +935,28 @@ export function createDashboardRouter(client) {
         !guild.roles.cache.get(id)?.managed
       );
 
-      if (welcomeMessage.length > 1000 ||
-          !validTextChannel(welcomeChannelId) ||
-          !validTextChannel(birthdayChannelId) ||
-          !validRole(autoRoleId)) {
+      if (!['yes', 'no'].includes(welcomeEnabled) || !['yes', 'no'].includes(goodbyeEnabled) ||
+          !['yes', 'no'].includes(welcomePing) || !['yes', 'no'].includes(goodbyePing) ||
+          welcomeMessage.length > 1000 || leaveMessage.length > 1000 ||
+          (welcomeEnabled === 'yes' && !welcomeChannelId) ||
+          (goodbyeEnabled === 'yes' && !goodbyeChannelId) ||
+          !validTextChannel(welcomeChannelId) || !validTextChannel(goodbyeChannelId) ||
+          !validTextChannel(birthdayChannelId) || !validRole(autoRoleId)) {
         return 'invalid';
       }
 
-      current.welcomeChannel = welcomeChannelId || null;
-      current.welcomeMessage = welcomeMessage;
+      const welcomeSaved = await saveWelcomeConfig(client, guild.id, {
+        enabled: welcomeEnabled === 'yes',
+        channelId: welcomeChannelId || null,
+        welcomeMessage,
+        welcomePing: welcomePing === 'yes',
+        goodbyeEnabled: goodbyeEnabled === 'yes',
+        goodbyeChannelId: goodbyeChannelId || null,
+        leaveMessage,
+        goodbyePing: goodbyePing === 'yes',
+      });
+      if (!welcomeSaved) return 'failed';
+
       current.birthdayChannelId = birthdayChannelId || null;
       current.autoRole = autoRoleId || null;
       await setGuildConfig(client, guild.id, current);
@@ -874,6 +1004,137 @@ export function createDashboardRouter(client) {
       };
       await setGuildConfig(client, guild.id, current);
       return 'saved-logging';
+    })
+  );
+
+
+  router.post('/dashboard/server/:guildId/settings/leveling', (req, res) =>
+    handleProtectedPost(req, res, 'leveling-settings', async guild => {
+      const current = await getLevelingConfig(client, guild.id);
+      const enabled = String(req.body?.levelingEnabled || '');
+      const cooldownEnabled = String(req.body?.cooldownEnabled || '');
+      const messageLengthMultiplier = String(req.body?.messageLengthMultiplier || '');
+      const levelUpMessages = String(req.body?.levelUpMessages || '');
+      const xpPerMessage = parseInteger(req.body, 'xpPerMessage', 1, 1000);
+      const xpPerMinute = parseInteger(req.body, 'xpPerMinute', 0, 1000);
+      const levelUpChannel = String(req.body?.levelUpChannel || '').trim();
+      const validChannel = !levelUpChannel || (
+        /^\d{17,20}$/.test(levelUpChannel) &&
+        Boolean(guild.channels.cache.get(levelUpChannel)?.isTextBased?.()) &&
+        !guild.channels.cache.get(levelUpChannel)?.isThread?.()
+      );
+
+      if (!['yes', 'no'].includes(enabled) ||
+          !['yes', 'no'].includes(cooldownEnabled) ||
+          !['yes', 'no'].includes(messageLengthMultiplier) ||
+          !['yes', 'no'].includes(levelUpMessages) ||
+          xpPerMessage === null || xpPerMinute === null || !validChannel) {
+        return 'invalid';
+      }
+
+      const saved = await saveLevelingConfig(client, guild.id, {
+        ...current,
+        enabled: enabled === 'yes',
+        xpPerMessage,
+        xpPerMinute,
+        cooldownEnabled: cooldownEnabled === 'yes',
+        messageLengthMultiplier: messageLengthMultiplier === 'yes',
+        levelUpMessages: levelUpMessages === 'yes',
+        levelUpChannel: levelUpChannel || null,
+      });
+      return saved ? 'saved-leveling' : 'failed';
+    })
+  );
+
+
+  router.post('/dashboard/server/:guildId/settings/applications', (req, res) =>
+    handleProtectedPost(req, res, 'application-settings', async guild => {
+      const current = await getApplicationSettings(client, guild.id);
+      const enabled = String(req.body?.applicationsEnabled || '');
+      const allowMultipleApplications = String(req.body?.allowMultipleApplications || '');
+      const requireVerification = String(req.body?.requireVerification || '');
+      const applicationChannelId = String(req.body?.applicationChannelId || '').trim();
+      const logChannelId = String(req.body?.applicationLogChannelId || '').trim();
+      const minAccountAge = parseInteger(req.body, 'minAccountAge', 0, 3650);
+      const maxApplications = parseInteger(req.body, 'maxApplications', 1, 10);
+      const cooldown = parseInteger(req.body, 'applicationCooldown', 0, 3650);
+      const pendingRetention = parseInteger(req.body, 'pendingRetentionDays', 1, 3650);
+      const reviewedRetention = parseInteger(req.body, 'reviewedRetentionDays', 1, 3650);
+      const customWelcomeMessage = String(req.body?.customWelcomeMessage ?? '');
+      const validChannel = id => !id || (
+        /^\d{17,20}$/.test(id) &&
+        Boolean(guild.channels.cache.get(id)?.isTextBased?.()) &&
+        !guild.channels.cache.get(id)?.isThread?.()
+      );
+
+      if (!['yes', 'no'].includes(enabled) ||
+          !['yes', 'no'].includes(allowMultipleApplications) ||
+          !['yes', 'no'].includes(requireVerification) ||
+          !validChannel(applicationChannelId) || !validChannel(logChannelId) ||
+          minAccountAge === null || maxApplications === null || cooldown === null ||
+          pendingRetention === null || reviewedRetention === null ||
+          customWelcomeMessage.length > 1000 ||
+          (enabled === 'yes' && !applicationChannelId)) {
+        return 'invalid';
+      }
+
+      const saved = await saveApplicationSettings(client, guild.id, {
+        ...current,
+        enabled: enabled === 'yes',
+        applicationChannelId: applicationChannelId || null,
+        logChannelId: logChannelId || null,
+        minAccountAge,
+        maxApplications,
+        cooldown,
+        allowMultipleApplications: allowMultipleApplications === 'yes',
+        requireVerification: requireVerification === 'yes',
+        customWelcomeMessage,
+        pendingApplicationRetentionDays: pendingRetention,
+        reviewedApplicationRetentionDays: reviewedRetention,
+      });
+      return saved ? 'saved-applications' : 'failed';
+    })
+  );
+
+
+  router.post('/dashboard/server/:guildId/settings/voice', (req, res) =>
+    handleProtectedPost(req, res, 'join-to-create-settings', async guild => {
+      const current = await getJoinToCreateConfig(client, guild.id);
+      const enabled = String(req.body?.joinToCreateEnabled || '');
+      const rawTriggers = req.body?.triggerChannels;
+      const triggerChannels = Array.isArray(rawTriggers)
+        ? rawTriggers.map(value => String(value).trim()).filter(Boolean)
+        : rawTriggers ? [String(rawTriggers).trim()] : [];
+      const categoryId = String(req.body?.categoryId || '').trim();
+      const channelNameTemplate = String(req.body?.channelNameTemplate || '').trim();
+      const userLimit = parseInteger(req.body, 'userLimit', 0, 99);
+      const uniqueTriggers = [...new Set(triggerChannels)];
+      const validTriggers = uniqueTriggers.every(id =>
+        /^\d{17,20}$/.test(id) && guild.channels.cache.get(id)?.type === 2
+      );
+      const validCategory = !categoryId || (
+        /^\d{17,20}$/.test(categoryId) &&
+        guild.channels.cache.get(categoryId)?.type === 4
+      );
+
+      if (!['yes', 'no'].includes(enabled) ||
+          !validTriggers || !validCategory ||
+          (enabled === 'yes' && uniqueTriggers.length === 0) ||
+          !channelNameTemplate || channelNameTemplate.length > 100 ||
+          /[\u0000-\u001f]/.test(channelNameTemplate) ||
+          userLimit === null) {
+        return 'invalid';
+      }
+
+      const saved = await saveJoinToCreateConfig(client, guild.id, {
+        ...current,
+        enabled: enabled === 'yes',
+        triggerChannels: uniqueTriggers,
+        categoryId: categoryId || null,
+        channelNameTemplate,
+        userLimit,
+      });
+      return saved ? 'saved-voice' : 'failed';
     })
   );
 
