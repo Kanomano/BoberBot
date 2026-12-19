@@ -78,29 +78,29 @@ export default {
             }
         }
         
-        if (welcomeConfig?.roleIds && welcomeConfig.roleIds.length > 0) {
+        const webVerificationEnabled = Boolean(config?.verification?.enabled && config?.verification?.web?.enabled);
+
+        // Do not assign welcome auto-roles before web verification: another role may grant channel access.
+        if (!webVerificationEnabled && welcomeConfig?.roleIds && welcomeConfig.roleIds.length > 0) {
             const delay = welcomeConfig.autoRoleDelay || 0;
             const singleRoleId = welcomeConfig.roleIds[0];
-            
+
             if (delay > 0) {
                 const timeout = setTimeout(async () => {
                     const role = guild.roles.cache.get(singleRoleId);
-                    if (role) {
-                        await assignRoleSafely(member, role);
-                    }
+                    if (role) await assignRoleSafely(member, role);
                 }, delay * 1000);
-                if (typeof timeout.unref === 'function') {
-                    timeout.unref();
-                }
+                if (typeof timeout.unref === 'function') timeout.unref();
             } else {
                 const role = guild.roles.cache.get(singleRoleId);
-                if (role) {
-                    await assignRoleSafely(member, role);
-                }
+                if (role) await assignRoleSafely(member, role);
             }
         }
-        
-        if (config?.verification?.enabled || config?.verification?.autoVerify?.enabled) {
+
+        if (webVerificationEnabled) {
+            const { startWebVerificationForMember } = await import('../services/webVerificationService.js');
+            await startWebVerificationForMember(member, member.client);
+        } else if (config?.verification?.enabled || config?.verification?.autoVerify?.enabled) {
             await handleVerification(member, guild, config.verification, member.client);
         }
 
