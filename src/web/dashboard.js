@@ -165,6 +165,10 @@ function formatDate(value) {
 function getNotice(key) {
   const notices = {
     saved: ['success', 'Settings saved.'],
+
+    'saved-general': ['success', 'Moderation settings saved.'],
+    'saved-community': ['success', 'Community settings saved.'],
+    'saved-logging': ['success', 'Logging and ticket settings saved.'],
     paused: ['success', 'Verification paused. Existing links remain valid until they expire.'],
     resumed: ['success', 'Verification resumed. Fresh links are being sent to members who still need verification.'],
     scan: ['success', 'Member rescan started. Progress appears in Statistics.'],
@@ -187,80 +191,250 @@ function formButton(guildId, action, label, csrfToken, style, dangerous = false)
     '<button class="btn ' + style + '" type="submit">' + label + '</button></form>';
 }
 
-function renderServerDashboard(session, guild, config, scan, noticeKey) {
+function renderServerDashboard(session, guild, config, scan, noticeKey, client) {
   const verification = config?.verification || {};
-  const settings = getVerificationWebSettings(config);
-  const configured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
-  const enabled = configured && settings.enabled !== false;
+  const verificationSettings = getVerificationWebSettings(config);
+  const verificationConfigured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
+  const verificationEnabled = verificationConfigured && verificationSettings.enabled !== false;
   const notice = getNotice(noticeKey);
+  const displayName = session.user.global_name || session.user.username || 'Discord user';
   const verifyChannel = verification.channelId ? guild.channels.cache.get(verification.channelId) : null;
   const verifiedRole = verification.verifiedRoleId || verification.roleId;
   const verifiedRoleObject = verifiedRole ? guild.roles.cache.get(verifiedRole) : null;
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
-  const statusClass = !configured ? '' : enabled ? 'active' : 'paused';
+
+  const textChannels = [...guild.channels.cache.values()]
+    .filter(channel => typeof channel?.isTextBased === 'function' && channel.isTextBased() && !(channel.isThread?.()))
+    .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+  const assignableRoles = [...guild.roles.cache.values()]
+    .filter(role => role.id !== guild.id && !role.managed)
+    .sort((a, b) => Number(b.position || 0) - Number(a.position || 0));
+
+  const channelSelect = (name, label, selected) => {
+    const options = textChannels.map(channel =>
+      '<option value="' + escapeHtml(channel.id) + '"' + (channel.id === selected ? ' selected' : '') + '>#' +
+      escapeHtml(channel.name) + '</option>'
+    ).join('');
+    return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) + '</label><select id="' +
+      escapeHtml(name) + '" name="' + escapeHtml(name) + '"><option value="">Not configured</option>' + options + '</select></div>';
+  };
+  const roleSelect = (name, label, selected) => {
+    const options = assignableRoles.map(role =>
+      '<option value="' + escapeHtml(role.id) + '"' + (role.id === selected ? ' selected' : '') + '>' +
+      escapeHtml(role.name) + '</option>'
+    ).join('');
+    return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) + '</label><select id="' +
+      escapeHtml(name) + '" name="' + escapeHtml(name) + '"><option value="">Not configured</option>' + options + '</select></div>';
+  };
+  const textInput = (name, label, value, maxLength, placeholder) =>
+    '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) + '</label><input id="' +
+    escapeHtml(name) + '" name="' + escapeHtml(name) + '" type="text" maxlength="' + Number(maxLength) +
+    '" value="' + escapeHtml(value || '') + '" placeholder="' + escapeHtml(placeholder || '') + '"></div>';
+  const choiceSelect = (name, label, enabled) =>
+    '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) + '</label><select id="' +
+    escapeHtml(name) + '" name="' + escapeHtml(name) + '"><option value="yes"' + (enabled ? ' selected' : '') +
+    '>Enabled</option><option value="no"' + (!enabled ? ' selected' : '') + '>Disabled</option></select></div>';
+  const formOpen = action =>
+    '<form method="post" action="/dashboard/server/' + encodeURIComponent(guild.id) + '/settings/' + action + '">' +
+    csrfField(session.csrfToken);
+  const formClose = label =>
+    '<div class="actions"><button class="btn" type="submit">' + escapeHtml(label) + '</button></div></form>';
+  const statCard = (label, value, caption) =>
+    '<article class="card metric"><div class="eyebrow">' + escapeHtml(label) + '</div><div class="value">' +
+    escapeHtml(value) + '</div><div class="meta">' + escapeHtml(caption || '') + '</div></article>';
+  const statePill = (enabled, activeLabel, inactiveLabel) =>
+    '<span class="pill status"><span class="dot ' + (enabled ? 'active' : 'paused') + '"></span>' +
+    (enabled ? activeLabel : inactiveLabel) + '</span>';
+  const moduleCard = (title, description, enabled, activeLabel, inactiveLabel, anchor) =>
+    '<a class="module-card" href="#' + escapeHtml(anchor) + '"><div class="module-top"><strong>' +
+    escapeHtml(title) + '</strong>' + statePill(enabled, activeLabel, inactiveLabel) + '</div><p>' +
+    escapeHtml(description) + '</p><span class="module-link">Open settings →</span></a>';
+
+  const commandCount = Number(client?.commands?.size || 0);
+  const roleCount = Number(guild.roles?.cache?.size || 0);
+  const channelCount = Number(guild.channels?.cache?.size || 0);
+  const memberCount = Number(guild.memberCount || 0);
+  const ping = Number.isFinite(Number(client?.ws?.ping)) && Number(client.ws.ping) >= 0
+    ? Math.round(Number(client.ws.ping)) + ' ms'
+    : 'Unavailable';
+  const uptimeSeconds = Math.max(0, Math.floor(process.uptime()));
+  const uptime = Math.floor(uptimeSeconds / 86400) + 'd ' +
+    Math.floor((uptimeSeconds % 86400) / 3600) + 'h ' +
+    Math.floor((uptimeSeconds % 3600) / 60) + 'm';
+  const logging = config?.logging || {};
+  const loggingChannels = logging.channels || {};
+  const ticketLogging = config?.ticketLogging || {};
+  const welcomeConfigured = Boolean(config?.welcomeChannel);
+  const moderationConfigured = Boolean(config?.modRole || config?.adminRole);
+  const ticketConfigured = Boolean(ticketLogging.lifecycleChannelId || ticketLogging.transcriptChannelId);
+  const applicationsConfigured = Boolean(loggingChannels.applications);
+  const birthdayConfigured = Boolean(config?.birthdayChannelId);
+  const verificationStatus = verificationConfigured && verificationEnabled;
+
+  const noticeMarkup = notice
+    ? '<div class="notice ' + (notice[0] === 'error' ? 'error' : notice[0] === 'success' ? 'success' : '') +
+      '" role="status">' + notice[1] + '</div>'
+    : '';
 
   const scanCard = scan
     ? '<div class="grid">' +
-      '<div class="card"><div class="eyebrow">Scan status</div><div class="value">' + escapeHtml(scanStatus(scan)) + '</div><div class="meta">Last update: ' + escapeHtml(formatDate(scan.updatedAt)) + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Members processed</div><div class="value">' + Number(scan.processed || 0) + '</div><div class="meta">Verified: ' + Number(scan.verified || 0) + ' · Unverified: ' + Number(scan.unverified || 0) + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Direct messages sent</div><div class="value">' + Number(scan.dmsSent || 0) + '</div><div class="meta">Delivery failures: ' + Number(scan.dmsFailed || 0) + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Verification messages deleted</div><div class="value">' + Number(scan.deletedDms || 0) + '</div><div class="meta">Delete errors: ' + Number(scan.dmDeleteFailed || 0) + ' · Other errors: ' + Number(scan.errors || 0) + '</div></div>' +
+      statCard('Scan status', scanStatus(scan), 'Last update: ' + formatDate(scan.updatedAt)) +
+      statCard('Members processed', String(Number(scan.processed || 0)), 'Verified: ' + Number(scan.verified || 0) +
+        ' · Unverified: ' + Number(scan.unverified || 0)) +
+      statCard('Direct messages sent', String(Number(scan.dmsSent || 0)), 'Delivery failures: ' + Number(scan.dmsFailed || 0)) +
+      statCard('Messages cleaned', String(Number(scan.deletedDms || 0)), 'Delete errors: ' + Number(scan.dmDeleteFailed || 0) +
+        ' · Other errors: ' + Number(scan.errors || 0)) +
       '</div>'
     : '<div class="empty">No member scan has been recorded yet.</div>';
 
-  const setupContent = configured
-    ? '<div class="grid">' +
-      '<div class="card"><div class="eyebrow">Verification channel</div><div class="value">' + escapeHtml(verifyChannel ? '#' + verifyChannel.name : 'Unavailable') + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Verified role</div><div class="value">' + escapeHtml(verifiedRoleObject ? verifiedRoleObject.name : 'Unavailable') + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Unverified role</div><div class="value">' + escapeHtml(unverifiedRoleObject ? unverifiedRoleObject.name : 'Unavailable') + '</div></div>' +
+  const verificationSetup = verificationConfigured
+    ? '<div class="grid compact-grid">' +
+      statCard('Verification channel', verifyChannel ? '#' + verifyChannel.name : 'Unavailable', 'Configured in Discord') +
+      statCard('Verified role', verifiedRoleObject ? verifiedRoleObject.name : 'Unavailable', 'Assigned after successful verification') +
+      statCard('Unverified role', unverifiedRoleObject ? unverifiedRoleObject.name : 'Unavailable', 'Applied while verification is pending') +
       '</div>'
-    : '<div class="notice">Web verification is not configured for this server. Run <strong>/verify-auto-setup</strong> once in Discord. After that, all routine management is available here.</div>';
+    : '<div class="notice">Web verification is not configured. Run <strong>/verify-auto-setup</strong> once in Discord, then manage it here.</div>';
 
-  const controls = configured
-    ? '<section class="section"><div class="server-title"><div><div class="eyebrow">Controls</div><h2>Verification management</h2><p class="muted small">These controls match the Discord verification admin panel.</p></div>' +
+  const verificationControls = verificationConfigured
+    ? '<div class="panel-card">' +
+      '<div class="panel-card-head"><div><h3>Verification controls</h3><p>Manage the current web-verification flow.</p></div>' +
+      statePill(verificationEnabled, 'Enabled', 'Paused') + '</div>' +
       '<div class="actions">' +
-      formButton(guild.id, 'toggle', enabled ? 'Pause verification' : 'Resume verification', session.csrfToken, enabled ? 'danger' : 'success') +
+      formButton(guild.id, 'toggle', verificationEnabled ? 'Pause verification' : 'Resume verification', session.csrfToken, verificationEnabled ? 'danger' : 'success') +
       formButton(guild.id, 'rescan', 'Rescan members', session.csrfToken, 'secondary') +
       formButton(guild.id, 'resend', 'Resend links', session.csrfToken, 'secondary') +
-      '<a class="btn secondary" href="#statistics">Statistics</a></div></div>' +
-      '<div class="card section"><h3>Verification settings</h3>' +
+      '</div></div>' +
+      '<div class="panel-card"><div class="panel-card-head"><div><h3>Security settings</h3><p>Limits and delivery settings for verification links and codes.</p></div></div>' +
       '<form method="post" action="/dashboard/server/' + encodeURIComponent(guild.id) + '/settings">' + csrfField(session.csrfToken) +
       '<div class="form-grid">' +
-      '<div class="field"><label for="linkTtlMinutes">Link lifetime (10–1440 minutes)</label><input id="linkTtlMinutes" name="linkTtlMinutes" type="number" min="10" max="1440" step="1" required value="' + Number(settings.linkTtlMinutes) + '"></div>' +
-      '<div class="field"><label for="codeTtlMinutes">Code lifetime (1–15 minutes)</label><input id="codeTtlMinutes" name="codeTtlMinutes" type="number" min="1" max="15" step="1" required value="' + Number(settings.codeTtlMinutes) + '"></div>' +
-      '<div class="field"><label for="maxCodeAttempts">Maximum code attempts (3–10)</label><input id="maxCodeAttempts" name="maxCodeAttempts" type="number" min="3" max="10" step="1" required value="' + Number(settings.maxCodeAttempts) + '"></div>' +
-      '<div class="field"><label for="lockoutMinutes">Lockout duration (1–1440 minutes)</label><input id="lockoutMinutes" name="lockoutMinutes" type="number" min="1" max="1440" step="1" required value="' + Number(settings.lockoutMinutes) + '"></div>' +
-      '<div class="field"><label for="dmEnabled">Send verification DMs</label><select id="dmEnabled" name="dmEnabled"><option value="yes"' + (settings.dmEnabled ? ' selected' : '') + '>Enabled</option><option value="no"' + (!settings.dmEnabled ? ' selected' : '') + '>Disabled</option></select></div>' +
-      '</div><div class="actions"><button class="btn" type="submit">Save settings</button></div></form></div>' +
-      '<div class="card section"><h3>Verification-message cleanup</h3><p class="muted small">Deletes only BoberBot messages containing personal verification links or verification codes, then sends fresh links to members who still need verification. Other direct messages are not deleted.</p>' +
-      formButton(guild.id, 'reset-dms', 'Delete old verification messages + send new links', session.csrfToken, 'danger', true) + '</div></section>'
+      '<div class="field"><label for="linkTtlMinutes">Link lifetime (10–1440 minutes)</label><input id="linkTtlMinutes" name="linkTtlMinutes" type="number" min="10" max="1440" step="1" required value="' + Number(verificationSettings.linkTtlMinutes) + '"></div>' +
+      '<div class="field"><label for="codeTtlMinutes">Code lifetime (1–15 minutes)</label><input id="codeTtlMinutes" name="codeTtlMinutes" type="number" min="1" max="15" step="1" required value="' + Number(verificationSettings.codeTtlMinutes) + '"></div>' +
+      '<div class="field"><label for="maxCodeAttempts">Maximum code attempts (3–10)</label><input id="maxCodeAttempts" name="maxCodeAttempts" type="number" min="3" max="10" step="1" required value="' + Number(verificationSettings.maxCodeAttempts) + '"></div>' +
+      '<div class="field"><label for="lockoutMinutes">Lockout duration (1–1440 minutes)</label><input id="lockoutMinutes" name="lockoutMinutes" type="number" min="1" max="1440" step="1" required value="' + Number(verificationSettings.lockoutMinutes) + '"></div>' +
+      choiceSelect('dmEnabled', 'Send verification DMs', verificationSettings.dmEnabled) +
+      '</div><div class="actions"><button class="btn" type="submit">Save verification settings</button></div></form></div>' +
+      '<div class="panel-card danger-panel"><h3>Verification-message cleanup</h3><p>Deletes only BoberBot messages containing personal verification links or verification codes, then sends fresh links to members who still need verification. Other direct messages are not deleted.</p>' +
+      formButton(guild.id, 'reset-dms', 'Delete old verification messages + send new links', session.csrfToken, 'danger', true) + '</div>'
     : '';
 
-  const displayName = session.user.global_name || session.user.username || 'Discord user';
-  const noticeMarkup = notice
-    ? '<div class="notice ' + (notice[0] === 'error' ? 'error' : notice[0] === 'success' ? 'success' : '') + '">' + notice[1] + '</div>'
-    : '';
+  const styles =
+    '<style>' +
+    'body{padding:18px}main{width:min(100%,1500px);padding:20px;background:#0b1424;border-color:#263852}.dashboard{display:grid;grid-template-columns:230px minmax(0,1fr);gap:20px;align-items:start}.sidebar{position:sticky;top:16px;padding:17px;border:1px solid #293750;border-radius:17px;background:#0e1a2c}.side-brand{display:flex;align-items:center;gap:10px;padding:3px 4px 18px;border-bottom:1px solid #26364f}.side-logo{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#233e70;font-size:21px}.side-brand strong{display:block}.side-brand span{font-size:11px;color:#8ea2c0}.side-nav{display:grid;gap:5px;margin-top:16px}.side-nav a{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:#adbed8;text-decoration:none;font-size:13px;font-weight:650}.side-nav a:hover,.side-nav a:focus{background:#1b2c47;color:#fff}.side-nav .nav-icon{width:19px;text-align:center;font-size:15px}.side-footer{margin-top:18px;padding-top:14px;border-top:1px solid #26364f}.content{min-width:0}.content-header{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-bottom:20px}.account{display:flex;align-items:center;gap:9px;color:#9eb0ca;font-size:12px}.hero{padding:22px;border:1px solid #2b4263;border-radius:17px;background:radial-gradient(ellipse at 90% 0%,#1d3760 0,#12233b 52%,#101b2c 100%);margin-bottom:17px}.hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}.hero h1{margin:5px 0 8px;font-size:clamp(26px,4vw,36px)}.hero p{margin:0;color:#aabbd4}.section-block{scroll-margin-top:16px;margin-top:22px}.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}.section-heading h2{margin:4px 0 0;font-size:20px}.section-heading p{margin:5px 0 0;color:#92a5c1;font-size:13px}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{min-width:0}.metric .value{font-size:24px}.metric .meta{min-height:17px}.compact-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.module-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.module-card{display:block;padding:15px;border:1px solid #293750;border-radius:13px;background:#101b2e;text-decoration:none;color:#edf2ff;transition:background .15s,border-color .15s}.module-card:hover{background:#14243a;border-color:#48658e}.module-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.module-card p{margin:9px 0 12px;color:#9badc8;font-size:12px;line-height:1.55}.module-link{font-size:12px;font-weight:700;color:#9bc0ff}.pill{white-space:nowrap}.panel-card{padding:18px;border:1px solid #293750;border-radius:14px;background:#101b2e;margin-top:12px}.panel-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}.panel-card h3{margin:0 0 5px}.panel-card p{margin:0;color:#9badc8;font-size:12px;line-height:1.6}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-card .actions{margin-top:14px}.panel-card form .actions form{margin:0}.danger-panel{border-color:#66404b}.danger-panel form{margin-top:14px}.muted-line{color:#91a2bd;font-size:12px;line-height:1.6}.quick-actions{display:flex;gap:8px;flex-wrap:wrap}.section-anchor{height:1px;scroll-margin-top:15px}.overview-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,.7fr);gap:12px}.info-list{display:grid;gap:10px}.info-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid #26364f;font-size:13px}.info-row:last-child{padding:0;border:0}.info-row span:first-child{color:#91a2bd}.empty{margin-top:10px}@media(max-width:1000px){.dashboard{grid-template-columns:190px minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:720px){body{padding:8px}main{padding:12px}.dashboard{grid-template-columns:1fr}.sidebar{position:static}.side-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.content-header{margin-top:2px}.module-grid,.overview-grid,.form-grid{grid-template-columns:1fr}.hero{padding:17px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
+    '</style>';
+
+  const sidebar =
+    '<aside class="sidebar"><div class="side-brand"><div class="side-logo">🦫</div><div><strong>BoberBot</strong><span>SERVER CONTROL</span></div></div>' +
+    '<nav class="side-nav" aria-label="Dashboard navigation">' +
+    '<a href="#overview"><span class="nav-icon">⌂</span>Overview</a>' +
+    '<a href="#moderation"><span class="nav-icon">◈</span>Moderation</a>' +
+    '<a href="#community"><span class="nav-icon">✦</span>Community</a>' +
+    '<a href="#logging"><span class="nav-icon">▤</span>Logging & tickets</a>' +
+    '<a href="#verification"><span class="nav-icon">✓</span>Verification</a>' +
+    '<a href="#modules"><span class="nav-icon">▦</span>Modules</a>' +
+    '<a href="#system"><span class="nav-icon">⚙</span>System</a>' +
+    '</nav><div class="side-footer"><div class="muted small">Signed in as</div><strong class="small">' +
+    escapeHtml(displayName) + '</strong><div class="actions"><a class="btn secondary smallbtn" href="/dashboard">Servers</a></div></div></aside>';
+
+  const overview =
+    '<section class="hero" id="overview"><div class="hero-row"><div><div class="eyebrow">Server overview</div><h1>' +
+    escapeHtml(guild.name) + '</h1><p>Manage BoberBot features and settings for this Discord server.</p></div>' +
+    statePill(Boolean(client?.isReady?.()), 'Bot online', 'Bot offline') + '</div></section>' +
+    '<div class="metric-grid">' +
+    statCard('Members', memberCount.toLocaleString('en-US'), 'Discord server member count') +
+    statCard('Channels', channelCount.toLocaleString('en-US'), 'Cached server channels') +
+    statCard('Roles', roleCount.toLocaleString('en-US'), 'Cached server roles') +
+    statCard('Loaded commands', commandCount.toLocaleString('en-US'), 'Commands registered by BoberBot') +
+    '</div>' +
+    '<div class="overview-grid section-block"><div class="panel-card"><div class="section-heading"><div><div class="eyebrow">Configuration</div><h2>Module status</h2><p>Based on saved server settings.</p></div></div>' +
+    '<div class="module-grid">' +
+    moduleCard('Moderation', 'Server moderation roles and command permissions.', moderationConfigured, 'Configured', 'Needs setup', 'moderation') +
+    moduleCard('Welcome & community', 'Welcome channel, join message and automatic role.', welcomeConfigured, 'Configured', 'Needs setup', 'community') +
+    moduleCard('Logging', 'Audit and application event destinations.', Boolean(logging.enabled), 'Enabled', 'Disabled', 'logging') +
+    moduleCard('Tickets', 'Ticket lifecycle and transcript channels.', ticketConfigured, 'Configured', 'Needs setup', 'logging') +
+    moduleCard('Verification', 'Web verification and member onboarding.', verificationStatus, 'Enabled', verificationConfigured ? 'Paused' : 'Not set up', 'verification') +
+    moduleCard('Applications', 'Application log channel configuration.', applicationsConfigured, 'Configured', 'Needs setup', 'logging') +
+    '</div></div><div class="panel-card"><div class="eyebrow">Live status</div><h2>Bot connection</h2><div class="info-list">' +
+    '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
+    '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
+    '<div class="info-row"><span>Bot account</span><strong>' + escapeHtml(client?.user?.tag || 'Unavailable') + '</strong></div>' +
+    '<div class="info-row"><span>Birthday channel</span><strong>' + (birthdayConfigured ? 'Configured' : 'Not set') + '</strong></div>' +
+    '</div><p class="muted-line" style="margin-top:13px">Statistics are read from the active Discord client and server cache.</p></div></div>';
+
+  const moderation =
+    '<section class="section-block" id="moderation"><div class="section-heading"><div><div class="eyebrow">Permissions & commands</div><h2>Moderation settings</h2><p>Set the server roles used by BoberBot moderation and command defaults.</p></div>' +
+    statePill(moderationConfigured, 'Roles configured', 'Roles not configured') + '</div>' +
+    '<div class="panel-card">' + formOpen('general') +
+    '<div class="form-grid">' +
+    textInput('prefix', 'Command prefix', config?.prefix || '!', 10, '!') +
+    roleSelect('modRole', 'Moderator role', config?.modRole || '') +
+    roleSelect('adminRole', 'Administrator role', config?.adminRole || '') +
+    '</div><p class="muted-line" style="margin-top:12px">Role assignments are validated against roles in this server before saving.</p>' +
+    formClose('Save moderation settings') + '</div></section>';
+
+  const community =
+    '<section class="section-block" id="community"><div class="section-heading"><div><div class="eyebrow">Member experience</div><h2>Community settings</h2><p>Configure welcome messages, automatic roles and birthday announcements.</p></div>' +
+    statePill(welcomeConfigured || Boolean(config?.autoRole) || birthdayConfigured, 'Configured', 'Needs setup') + '</div>' +
+    '<div class="panel-card">' + formOpen('community') +
+    '<div class="form-grid">' +
+    channelSelect('welcomeChannel', 'Welcome channel', config?.welcomeChannel || '') +
+    roleSelect('autoRole', 'Automatic member role', config?.autoRole || '') +
+    channelSelect('birthdayChannelId', 'Birthday announcement channel', config?.birthdayChannelId || '') +
+    '<div class="field field-wide"><label for="welcomeMessage">Welcome message</label><textarea id="welcomeMessage" name="welcomeMessage" rows="3" maxlength="1000" placeholder="Welcome {user} to {server}!">' +
+    escapeHtml(config?.welcomeMessage || '') + '</textarea><span class="meta">Use {user} and {server} placeholders supported by the bot.</span></div>' +
+    '</div>' + formClose('Save community settings') + '</div></section>';
+
+  const loggingSection =
+    '<section class="section-block" id="logging"><div class="section-heading"><div><div class="eyebrow">Audit trail & support</div><h2>Logging and tickets</h2><p>Choose channels used by existing logging and ticket services.</p></div>' +
+    statePill(Boolean(logging.enabled), 'Logging enabled', 'Logging disabled') + '</div>' +
+    '<div class="panel-card">' + formOpen('logging') +
+    '<div class="form-grid">' +
+    choiceSelect('loggingEnabled', 'Event logging', Boolean(logging.enabled)) +
+    channelSelect('auditChannel', 'Audit log channel', loggingChannels.audit || '') +
+    channelSelect('applicationsChannel', 'Applications log channel', loggingChannels.applications || '') +
+    channelSelect('reportsChannel', 'Reports channel', loggingChannels.reports || '') +
+    channelSelect('ticketLifecycleChannel', 'Ticket lifecycle channel', ticketLogging.lifecycleChannelId || '') +
+    channelSelect('ticketTranscriptChannel', 'Ticket transcript channel', ticketLogging.transcriptChannelId || '') +
+    '</div><p class="muted-line" style="margin-top:12px">Only the existing log and ticket channel settings are changed. Event filters and ignored users/channels are preserved.</p>' +
+    formClose('Save logging and ticket settings') + '</div></section>';
+
+  const verificationSection =
+    '<section class="section-block" id="verification"><div class="section-heading"><div><div class="eyebrow">Account protection</div><h2>Web verification</h2><p>Existing verification controls, scan status and security limits.</p></div>' +
+    statePill(verificationEnabled, 'Enabled', verificationConfigured ? 'Paused' : 'Not configured') + '</div>' +
+    verificationSetup + verificationControls +
+    '<div class="panel-card"><div class="eyebrow">Member scan</div><h3 style="margin-top:7px">Verification activity</h3>' + scanCard + '</div></section>';
+
+  const modulesSection =
+    '<section class="section-block" id="modules"><div class="section-heading"><div><div class="eyebrow">Bot features</div><h2>Installed modules</h2><p>Feature availability comes from the running bot and saved configuration.</p></div></div>' +
+    '<div class="module-grid">' +
+    moduleCard('Welcome & goodbye', 'Welcome channel and message settings.', welcomeConfigured, 'Configured', 'Needs setup', 'community') +
+    moduleCard('Birthday announcements', 'Birthday announcement channel.', birthdayConfigured, 'Configured', 'Needs setup', 'community') +
+    moduleCard('Applications', 'Application logging destination.', applicationsConfigured, 'Configured', 'Needs setup', 'logging') +
+    moduleCard('Ticket transcripts', 'Transcript and ticket lifecycle destinations.', ticketConfigured, 'Configured', 'Needs setup', 'logging') +
+    moduleCard('Web verification', 'Web-based member verification.', verificationConfigured, 'Configured', 'Not set up', 'verification') +
+    moduleCard('Discord commands', 'Commands currently loaded by the bot.', commandCount > 0, commandCount + ' loaded', 'No commands loaded', 'system') +
+    '</div><div class="notice" style="margin-top:13px">Modules without an existing server-settings API are not given fake switches here. Their command functionality remains available in Discord; this panel exposes the settings that the current backend can safely save.</div></section>';
+
+  const system =
+    '<section class="section-block" id="system"><div class="section-heading"><div><div class="eyebrow">Runtime</div><h2>System information</h2><p>Live information from this bot process.</p></div></div>' +
+    '<div class="panel-card"><div class="info-list">' +
+    '<div class="info-row"><span>Discord bot</span><strong>' + escapeHtml(client?.user?.tag || 'Unavailable') + '</strong></div>' +
+    '<div class="info-row"><span>Bot user ID</span><strong>' + escapeHtml(client?.user?.id || 'Unavailable') + '</strong></div>' +
+    '<div class="info-row"><span>Gateway connection</span><strong>' + (client?.isReady?.() ? 'Connected' : 'Disconnected') + '</strong></div>' +
+    '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
+    '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
+    '<div class="info-row"><span>Loaded commands</span><strong>' + commandCount + '</strong></div>' +
+    '</div></div></section>';
 
   return pageShell(
-    '<div class="topbar"><div class="brand"><div class="logo">🦫</div><div><strong>BoberBot</strong><div class="muted small">Signed in as ' + escapeHtml(displayName) + '</div></div></div>' +
-    '<div class="actions"><a class="btn secondary smallbtn" href="/dashboard">Your servers</a>' + logoutForm(session.csrfToken) + '</div></div>' +
-    '<div class="server-title"><div><div class="eyebrow">Server dashboard</div><h1>' + escapeHtml(guild.name) + '</h1><p class="muted">Verification configuration and activity.</p></div>' +
-    '<span class="pill status"><span class="dot ' + statusClass + '"></span>' + (configured ? (enabled ? 'Enabled' : 'Paused') : 'Not configured') + '</span></div>' +
-    noticeMarkup +
-    '<section class="section"><div class="eyebrow">Current settings</div>' +
-    (configured ? '<div class="grid">' +
-      '<div class="card"><div class="eyebrow">Link lifetime</div><div class="value">' + Number(settings.linkTtlMinutes) + ' min</div></div>' +
-      '<div class="card"><div class="eyebrow">Code lifetime</div><div class="value">' + Number(settings.codeTtlMinutes) + ' min</div></div>' +
-      '<div class="card"><div class="eyebrow">Allowed attempts</div><div class="value">' + Number(settings.maxCodeAttempts) + '</div></div>' +
-      '<div class="card"><div class="eyebrow">Lockout</div><div class="value">' + Number(settings.lockoutMinutes) + ' min</div></div>' +
-      '<div class="card"><div class="eyebrow">Verification DMs</div><div class="value">' + (settings.dmEnabled ? 'Enabled' : 'Disabled') + '</div></div>' +
-      '</div>' : '<div class="empty">No verification settings are available yet.</div>') +
-    '</section>' + setupContent + controls +
-    '<section class="section" id="statistics"><div class="eyebrow">Statistics</div><h2>Member activity</h2>' + scanCard + '</section>',
-    guild.name + ' · BoberBot'
+    styles +
+    '<div class="dashboard">' + sidebar +
+    '<div class="content"><div class="content-header"><div><div class="eyebrow">BoberBot control panel</div><div class="muted small">Server administration</div></div>' +
+    '<div class="account"><span>Signed in as ' + escapeHtml(displayName) + '</span>' + logoutForm(session.csrfToken) + '</div></div>' +
+    noticeMarkup + overview + moderation + community + loggingSection + verificationSection + modulesSection + system +
+    '</div></div>',
+    guild.name + ' · BoberBot Dashboard'
   );
 }
-
 function readCookie(req, name) {
   const cookieHeader = req.headers.cookie || '';
   const prefix = name + '=';
@@ -556,7 +730,7 @@ export function createDashboardRouter(client) {
       const config = await getGuildConfig(client, access.guild.id);
       const scan = await getVerificationScanState(client, access.guild.id);
       return res.status(200).type('html').send(renderServerDashboard(
-        access.session, access.guild, config, scan, req.query.notice
+        access.session, access.guild, config, scan, req.query.notice, client
       ));
     } catch (error) {
       logger.warn('Could not render dashboard server page', { error: error.message });
@@ -594,6 +768,114 @@ export function createDashboardRouter(client) {
       return redirectToGuild(res, req.params.guildId, 'failed');
     }
   }
+
+
+  router.post('/dashboard/server/:guildId/settings/general', (req, res) =>
+    handleProtectedPost(req, res, 'general-settings', async guild => {
+      const current = await getGuildConfig(client, guild.id);
+      const prefix = String(req.body?.prefix ?? '').trim();
+      const modRoleId = String(req.body?.modRole || '').trim();
+      const adminRoleId = String(req.body?.adminRole || '').trim();
+
+      const validRole = id => !id || (
+        /^\d{17,20}$/.test(id) &&
+        guild.roles.cache.has(id) &&
+        id !== guild.id &&
+        !guild.roles.cache.get(id)?.managed
+      );
+
+      if (!prefix || prefix.length > 10 || /[\u0000-\u001f]/.test(prefix) ||
+          !validRole(modRoleId) || !validRole(adminRoleId)) {
+        return 'invalid';
+      }
+
+      current.prefix = prefix;
+      current.modRole = modRoleId || null;
+      current.adminRole = adminRoleId || null;
+      await setGuildConfig(client, guild.id, current);
+      return 'saved-general';
+    })
+  );
+
+  router.post('/dashboard/server/:guildId/settings/community', (req, res) =>
+    handleProtectedPost(req, res, 'community-settings', async guild => {
+      const current = await getGuildConfig(client, guild.id);
+      const welcomeChannelId = String(req.body?.welcomeChannel || '').trim();
+      const birthdayChannelId = String(req.body?.birthdayChannelId || '').trim();
+      const autoRoleId = String(req.body?.autoRole || '').trim();
+      const welcomeMessage = String(req.body?.welcomeMessage ?? '');
+
+      const validTextChannel = id => {
+        if (!id) return true;
+        if (!/^\d{17,20}$/.test(id)) return false;
+        const channel = guild.channels.cache.get(id);
+        return Boolean(channel && typeof channel.isTextBased === 'function' && channel.isTextBased() && !channel.isThread?.());
+      };
+      const validRole = id => !id || (
+        /^\d{17,20}$/.test(id) &&
+        guild.roles.cache.has(id) &&
+        id !== guild.id &&
+        !guild.roles.cache.get(id)?.managed
+      );
+
+      if (welcomeMessage.length > 1000 ||
+          !validTextChannel(welcomeChannelId) ||
+          !validTextChannel(birthdayChannelId) ||
+          !validRole(autoRoleId)) {
+        return 'invalid';
+      }
+
+      current.welcomeChannel = welcomeChannelId || null;
+      current.welcomeMessage = welcomeMessage;
+      current.birthdayChannelId = birthdayChannelId || null;
+      current.autoRole = autoRoleId || null;
+      await setGuildConfig(client, guild.id, current);
+      return 'saved-community';
+    })
+  );
+
+  router.post('/dashboard/server/:guildId/settings/logging', (req, res) =>
+    handleProtectedPost(req, res, 'logging-settings', async guild => {
+      const current = await getGuildConfig(client, guild.id);
+      const ids = [
+        String(req.body?.auditChannel || '').trim(),
+        String(req.body?.applicationsChannel || '').trim(),
+        String(req.body?.reportsChannel || '').trim(),
+        String(req.body?.ticketLifecycleChannel || '').trim(),
+        String(req.body?.ticketTranscriptChannel || '').trim(),
+      ];
+      const loggingEnabled = String(req.body?.loggingEnabled || '');
+      const validTextChannel = id => {
+        if (!id) return true;
+        if (!/^\d{17,20}$/.test(id)) return false;
+        const channel = guild.channels.cache.get(id);
+        return Boolean(channel && typeof channel.isTextBased === 'function' && channel.isTextBased() && !channel.isThread?.());
+      };
+
+      if (!['yes', 'no'].includes(loggingEnabled) || ids.some(id => !validTextChannel(id))) {
+        return 'invalid';
+      }
+
+      const [audit, applications, reports, ticketLifecycle, ticketTranscript] = ids;
+      current.logging = {
+        ...(current.logging || {}),
+        enabled: loggingEnabled === 'yes',
+        channels: {
+          ...(current.logging?.channels || {}),
+          audit: audit || null,
+          applications: applications || null,
+          reports: reports || null,
+        },
+      };
+      current.ticketLogging = {
+        ...(current.ticketLogging || {}),
+        lifecycleChannelId: ticketLifecycle || null,
+        transcriptChannelId: ticketTranscript || null,
+      };
+      await setGuildConfig(client, guild.id, current);
+      return 'saved-logging';
+    })
+  );
 
   router.post('/dashboard/server/:guildId/toggle', (req, res) =>
     handleProtectedPost(req, res, 'toggle', async guild => {
