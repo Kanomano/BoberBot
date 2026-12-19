@@ -222,18 +222,59 @@ function validateCommands(commands) {
 }
 
 function prepareCommandsForRegistration(commands) {
-    if (commands.length >= COMMAND_COUNT_WARN_THRESHOLD) {
-        logger.warn(`Command count (${commands.length}) is near Discord's ${MAX_COMMANDS} global command limit`);
+    // This dashboard is registered as a guild command so it does not consume
+    // one of the application's 100 global slash-command slots.
+    const globalCommands = commands.filter(command => command.name !== 'webverify-dashboard');
+
+    if (globalCommands.length >= COMMAND_COUNT_WARN_THRESHOLD) {
+        logger.warn(`Command count (${globalCommands.length}) is near Discord's ${MAX_COMMANDS} global command limit`);
     }
 
-    if (commands.length <= MAX_COMMANDS) {
-        return commands;
+    if (globalCommands.length <= MAX_COMMANDS) {
+        return globalCommands;
     }
 
-    logger.warn(`Command count (${commands.length}) exceeds Discord limit (${MAX_COMMANDS}), truncating...`);
-    const truncated = commands.slice(0, MAX_COMMANDS);
-    logger.info(`Truncated to ${truncated.length} commands for registration`);
+    logger.warn(`Command count (${globalCommands.length}) exceeds Discord limit (${MAX_COMMANDS}), truncating...`);
+    const truncated = globalCommands.slice(0, MAX_COMMANDS);
+    logger.info(`Truncated to ${truncated.length} global commands for registration`);
     return truncated;
+}
+
+async function registerGuildDashboardCommand(client, clientId) {
+    const command = client.commands.get('webverify-dashboard');
+    if (!command?.data?.toJSON) {
+        logger.warn('Guild dashboard command was not loaded; skipping guild command registration.');
+        return;
+    }
+
+    let guilds;
+    try {
+        guilds = await client.guilds.fetch();
+    } catch (error) {
+        logger.warn('Could not fetch guilds for web verification dashboard registration:', error.message);
+        return;
+    }
+
+    const commandJson = command.data.toJSON();
+    for (const guild of guilds.values()) {
+        const route = `/applications/${clientId}/guilds/${guild.id}/commands`;
+        try {
+            const registered = await client.rest.get(route);
+            const existing = Array.isArray(registered)
+                ? registered.find(item => item.name === commandJson.name)
+                : null;
+
+            if (existing?.id) {
+                await client.rest.patch(`${route}/${existing.id}`, { body: commandJson });
+                logger.info(`Updated guild command /webverify-dashboard in ${guild.id}`);
+            } else {
+                await client.rest.post(route, { body: commandJson });
+                logger.info(`Registered guild command /webverify-dashboard in ${guild.id}`);
+            }
+        } catch (error) {
+            logger.warn(`Could not register /webverify-dashboard in guild ${guild.id}:`, error.message);
+        }
+    }
 }
 
 async function registerGlobalCommands(client, clientId, commands, totalSubcommands) {
@@ -269,6 +310,7 @@ export async function registerCommands(client, options = {}) {
     try {
         const { commands, totalSubcommands } = collectCommandPayloads(client);
         await registerGlobalCommands(client, clientId, commands, totalSubcommands);
+        await registerGuildDashboardCommand(client, clientId);
     } catch (error) {
         logger.error('Error registering commands:', error);
         throw error;
