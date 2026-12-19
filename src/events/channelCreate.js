@@ -10,7 +10,7 @@ export default {
     try {
       const config = await getGuildConfig(client, channel.guild.id);
       const verification = config?.verification;
-      if (!verification?.web?.enabled || channel.id === verification.channelId || !verification.unverifiedRoleId) return;
+      if (!verification?.enabled || verification.mode !== 'web' || channel.id === verification.channelId || !verification.unverifiedRoleId) return;
 
       await channel.permissionOverwrites.edit(verification.unverifiedRoleId, {
         ViewChannel: false,
