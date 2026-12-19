@@ -43,18 +43,36 @@ const AutoVerifyConfigSchema = z
     accountAgeDays: z.number().int().min(1).max(365).nullable().optional(),
     roleId: z.string().nullable().optional()
   })
+  .passthrough()
+  .optional();
+
+const WebVerificationConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    linkTtlMinutes: z.number().int().min(10).max(1440).default(60),
+    codeTtlMinutes: z.number().int().min(1).max(15).default(5),
+    maxCodeAttempts: z.number().int().min(3).max(10).default(5),
+    lockoutMinutes: z.number().int().min(1).max(1440).default(15),
+    dmEnabled: z.boolean().default(true),
+  })
+  .passthrough()
   .optional();
 
 const VerificationConfigSchema = z
   .object({
     enabled: z.boolean().default(false),
+    mode: z.enum(['legacy', 'web']).optional(),
     channelId: z.string().nullable().optional(),
     messageId: z.string().nullable().optional(),
-    roleId: z.string().optional(),
+    roleId: z.string().nullable().optional(),
+    verifiedRoleId: z.string().nullable().optional(),
+    unverifiedRoleId: z.string().nullable().optional(),
     message: z.string().optional(),
     buttonText: z.string().default('Verify'),
-    autoVerify: AutoVerifyConfigSchema
+    autoVerify: AutoVerifyConfigSchema,
+    web: WebVerificationConfigSchema,
   })
+  .passthrough()
   .optional();
 
 export const GuildConfigSchema = z
