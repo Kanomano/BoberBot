@@ -156,9 +156,19 @@ export default {
         PermissionFlagsBits.ManageRoles,
         PermissionFlagsBits.ManageChannels,
         PermissionFlagsBits.ManageWebhooks,
+        PermissionFlagsBits.ManageMessages,
+        PermissionFlagsBits.ManageThreads,
+        PermissionFlagsBits.ManageNicknames,
+        PermissionFlagsBits.ManageEvents,
+        PermissionFlagsBits.ViewAuditLog,
+        PermissionFlagsBits.MentionEveryone,
         PermissionFlagsBits.BanMembers,
         PermissionFlagsBits.KickMembers,
         PermissionFlagsBits.ModerateMembers,
+        PermissionFlagsBits.MuteMembers,
+        PermissionFlagsBits.DeafenMembers,
+        PermissionFlagsBits.MoveMembers,
+        PermissionFlagsBits.ManageGuildExpressions,
       ].filter(permission => verifiedRole.permissions.has(permission));
       if (unsafeVerifiedPermissions.length > 0) {
         throw new Error('The Verified role has administrator or moderation permissions. Choose a normal member role without elevated permissions before continuing.');
