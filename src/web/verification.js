@@ -19,7 +19,6 @@ function escapeHtml(value) {
 
 function renderVerificationPage(siteKey, token, state) {
   const scriptToken = JSON.stringify(token);
-  const scriptSiteKey = JSON.stringify(siteKey);
   const initialState = JSON.stringify(state);
   return [
     '<!doctype html>',
@@ -28,7 +27,7 @@ function renderVerificationPage(siteKey, token, state) {
     "<meta name='robots' content='noindex,nofollow'>",
     "<meta name='referrer' content='no-referrer'>",
     '<title>BoberBot Verification</title>',
-    "<script src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onBoberTurnstileLoaded' defer onerror='window.onBoberTurnstileScriptError&&window.onBoberTurnstileScriptError()'></script>",
+    "<script src='https://challenges.cloudflare.com/turnstile/v0/api.js' defer></script>",
     '<style>',
     ":root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#080d18;color:#edf2ff}",
     "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#172b50 0,#0b1222 45%,#080d18 100%)}",
@@ -43,7 +42,7 @@ function renderVerificationPage(siteKey, token, state) {
     "<main class='card'><div class='brand'><div class='logo'>🦫</div><div><strong>BoberBot</strong><div class='muted' style='font-size:12px'>Secure server verification</div></div></div>",
     '<h1>Verify your Discord account</h1>',
     "<p class='muted'>Complete the Cloudflare security check, then enter the one-time code sent to your Discord direct messages.</p>",
-    "<section id='captchaStep' class='step'><h2>Step 1 · Security check</h2><div id='turnstile' class='turnstile'></div><p id='captchaStatus' class='status' role='status' aria-live='polite'></p></section>",
+    "<section id='captchaStep' class='step'><h2>Step 1 · Security check</h2>" + (state.captchaVerified || state.completed ? "<div id='turnstile' class='turnstile'></div>" : "<div id='turnstile' class='cf-turnstile turnstile' data-sitekey='" + escapeHtml(siteKey) + "' data-theme='dark' data-action='boberbot_verify' data-callback='onBoberTurnstile' data-error-callback='onBoberTurnstileError' data-expired-callback='onBoberTurnstileExpired'></div>") + "<p id='captchaStatus' class='status' role='status' aria-live='polite'></p></section>",
     "<section id='codeStep' class='step hidden'><h2>Step 2 · Discord code</h2><p class='muted'>A six-digit code has been sent to your Discord DMs.</p><form id='codeForm'><label for='code' class='muted'>Verification code</label><input id='code' name='code' inputmode='numeric' autocomplete='one-time-code' maxlength='6' pattern='[0-9]{6}' placeholder='000000' required><button id='verifyButton' type='submit'>Verify account</button></form><button id='resendButton' class='secondary' type='button'>Send a new code</button><p id='codeStatus' class='status' role='status' aria-live='polite'></p></section>",
     "<section id='doneStep' class='step hidden'><h2>Verification complete</h2><p class='status success'>Your account is verified. You can return to Discord now.</p></section>",
     "<p class='foot'>BoberBot never asks for your Discord password or account token.</p></main>",
@@ -72,11 +71,8 @@ function renderVerificationPage(siteKey, token, state) {
     "else{status(captchaStatus,'The security check could not be validated. Please try again.','error');if(window.turnstile)window.turnstile.reset();}",
     "}).catch(function(){status(captchaStatus,'Network error. Please try again.','error');if(window.turnstile)window.turnstile.reset();});};",
     "window.onBoberTurnstileError=function(code){status(captchaStatus,'Cloudflare widget error: '+String(code||'unknown')+'. Check the Site Key and allowed hostname in Cloudflare.','error');};",
-    "window.onBoberTurnstileScriptError=function(){status(captchaStatus,'The Cloudflare Turnstile script could not be downloaded. Check your connection or browser content blockers, then reload.','error');};",
-    "let renderTries=0;let widgetInitializing=false;let widgetRendered=false;",
-    "function renderWidget(){if(initial.completed||initial.captchaVerified||widgetRendered||widgetInitializing)return;const api=window.turnstile;if(!api||typeof api.ready!=='function'){renderTries++;if(renderTries>60){status(captchaStatus,'Cloudflare API did not become ready after 15 seconds. Check whether the Cloudflare script is blocked.','error');return;}setTimeout(renderWidget,250);return;}widgetInitializing=true;api.ready(function(){const readyApi=window.turnstile;if(!readyApi||typeof readyApi.render!=='function'){widgetInitializing=false;status(captchaStatus,'Cloudflare API became ready, but the render function is unavailable. Check browser extensions or content blockers and reload.','error');return;}try{readyApi.render('#turnstile',{sitekey:sitekey,theme:'dark',action:'boberbot_verify',callback:window.onBoberTurnstile,'error-callback':window.onBoberTurnstileError,'expired-callback':function(){status(captchaStatus,'Security check expired. Please complete it again.','error');}});widgetRendered=true;}catch(error){widgetInitializing=false;status(captchaStatus,'Could not initialize Cloudflare: '+String(error&&error.message||error),'error');}});}",
-    "window.onBoberTurnstileLoaded=renderWidget;",
-    "if(!initial.captchaVerified)renderWidget();",
+    "window.onBoberTurnstileExpired=function(){status(captchaStatus,'Security check expired. Please complete it again.','error');};",
+    "if(!initial.captchaVerified&&!initial.completed){setTimeout(function(){const widget=document.querySelector('#turnstile iframe');if(!widget&&!captchaStatus.textContent){status(captchaStatus,'Cloudflare widget did not appear. Check that the Turnstile script is allowed by your browser/network and that the Site Key is correct.','error');}},12000);}",
     "document.getElementById('codeForm').addEventListener('submit',async function(event){event.preventDefault();const code=document.getElementById('code').value.trim();verifyButton.disabled=true;status(codeStatus,'Checking your code…');",
     "try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/complete',{code:code});if(result.success){showDone();}else if(result.reason==='code_invalid'){status(codeStatus,'That code is not correct. Attempts left: '+result.attemptsLeft+'.','error');}else if(result.reason==='code_expired'){status(codeStatus,'Your code expired. Request a new code.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many incorrect attempts. Please wait before trying again.','error');}else{status(codeStatus,'Verification could not be completed. Reload the page or request a new link.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{verifyButton.disabled=false;}});",
     "resendButton.addEventListener('click',async function(){resendButton.disabled=true;status(codeStatus,'Requesting a new code…');try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/resend-code',{});if(result.success){status(codeStatus,'A new code was sent to your Discord DMs.','success');}else if(result.reason==='cooldown'){status(codeStatus,'Please wait 30 seconds before requesting another code.','error');}else if(result.reason==='dm_failed'){status(codeStatus,'I could not DM you. Enable direct messages from server members.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many attempts. Please wait until the lockout expires.','error');}else{status(codeStatus,'A new code could not be sent. Please reload the page.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{resendButton.disabled=false;}});",
