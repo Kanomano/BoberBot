@@ -67,7 +67,7 @@ function renderVerificationPage(siteKey, token, state) {
     "if(initial.captchaVerified){showCode();status(codeStatus,'Check your Discord direct messages for the code.','success');}",
     "window.onBoberTurnstile=function(challengeToken){status(captchaStatus,'Checking with Cloudflare…');",
     "post('/api/verify/'+encodeURIComponent(token)+'/captcha',{token:challengeToken}).then(function(result){",
-    "if(result.success){showCode();status(codeStatus,'A one-time code was sent to your Discord DMs.','success');}",
+    "if(result.success){if(result.completed){showDone();}else{showCode();status(codeStatus,'A one-time code was sent to your Discord DMs.','success');}}",
     "else if(result.reason==='dm_failed'){showCode();status(codeStatus,'Cloudflare passed, but I could not DM you. Enable server DMs, then use Send a new code.','error');}",
     "else{status(captchaStatus,'The security check could not be validated. Please try again.','error');if(window.turnstile)window.turnstile.reset();}",
     "}).catch(function(){status(captchaStatus,'Network error. Please try again.','error');if(window.turnstile)window.turnstile.reset();});};",
@@ -76,7 +76,7 @@ function renderVerificationPage(siteKey, token, state) {
     "if(!initial.captchaVerified)renderWidget();",
     "document.getElementById('codeForm').addEventListener('submit',async function(event){event.preventDefault();const code=document.getElementById('code').value.trim();verifyButton.disabled=true;status(codeStatus,'Checking your code…');",
     "try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/complete',{code:code});if(result.success){showDone();}else if(result.reason==='code_invalid'){status(codeStatus,'That code is not correct. Attempts left: '+result.attemptsLeft+'.','error');}else if(result.reason==='code_expired'){status(codeStatus,'Your code expired. Request a new code.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many incorrect attempts. Please wait before trying again.','error');}else{status(codeStatus,'Verification could not be completed. Reload the page or request a new link.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{verifyButton.disabled=false;}});",
-    "resendButton.addEventListener('click',async function(){resendButton.disabled=true;status(codeStatus,'Requesting a new code…');try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/resend-code',{});if(result.success){status(codeStatus,'A new code was sent to your Discord DMs.','success');}else if(result.reason==='cooldown'){status(codeStatus,'Please wait 30 seconds before requesting another code.','error');}else if(result.reason==='dm_failed'){status(codeStatus,'I could not DM you. Enable direct messages from server members.','error');}else{status(codeStatus,'A new code could not be sent. Please reload the page.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{resendButton.disabled=false;}});",
+    "resendButton.addEventListener('click',async function(){resendButton.disabled=true;status(codeStatus,'Requesting a new code…');try{const result=await post('/api/verify/'+encodeURIComponent(token)+'/resend-code',{});if(result.success){status(codeStatus,'A new code was sent to your Discord DMs.','success');}else if(result.reason==='cooldown'){status(codeStatus,'Please wait 30 seconds before requesting another code.','error');}else if(result.reason==='dm_failed'){status(codeStatus,'I could not DM you. Enable direct messages from server members.','error');}else if(result.reason==='locked'){status(codeStatus,'Too many attempts. Please wait until the lockout expires.','error');}else{status(codeStatus,'A new code could not be sent. Please reload the page.','error');}}catch(error){status(codeStatus,'Network error. Please try again.','error');}finally{resendButton.disabled=false;}});",
     '})();',
     '</script></body></html>',
   ].join('\n');
@@ -84,10 +84,15 @@ function renderVerificationPage(siteKey, token, state) {
 
 export function createVerificationRouter(client) {
   const router = express.Router();
-  router.use(express.json({ limit: '8kb', strict: true }));
+  router.use((req, res, next) => {
+    if (!req.path.startsWith('/api/verify/')) return next();
+    return express.json({ limit: '8kb', strict: true })(req, res, next);
+  });
 
   const requestWindows = new Map();
   router.use((req, res, next) => {
+    const isVerificationRoute = req.path.startsWith('/verify/') || req.path.startsWith('/api/verify/');
+    if (!isVerificationRoute) return next();
     const tokenInPath = req.path.match(/\/(?:api\/)?verify\/([^/]+)/)?.[1];
     const key = tokenInPath ? 'token:' + tokenInPath : String(req.ip || 'unknown');
     const now = Date.now();
