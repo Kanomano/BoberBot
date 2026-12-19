@@ -217,7 +217,9 @@ export default {
       await InteractionHelper.safeEditReply(interaction, {
         content: scan.started
           ? 'Verification configured. The existing-member scan is running in the background.'
-          : 'Verification configured. A member scan is already running.',
+          : scan.reason === 'scan_already_recorded'
+            ? 'Verification configured. The previous member scan is preserved; use Rescan members if you want to run it again.'
+            : 'Verification configured. A member scan is already running.',
         ...adminPanel(guild, getVerificationWebSettings(current), scanState, restrictions),
       });
     } catch (error) {
