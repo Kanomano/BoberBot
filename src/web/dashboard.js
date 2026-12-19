@@ -249,12 +249,12 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
 
   const mutableChannels = [...guild.channels.cache.values()].filter(channel => !channel?.isThread?.());
-  const giveawayChannels = textChannels.filter(channel => channel.type === ChannelType.GuildText);
   const voiceChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 2).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const categoryChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 4).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const textChannels = [...guild.channels.cache.values()]
     .filter(channel => typeof channel?.isTextBased === 'function' && channel.isTextBased() && !(channel.isThread?.()))
     .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+  const giveawayChannels = textChannels.filter(channel => channel.type === ChannelType.GuildText);
   const assignableRoles = [...guild.roles.cache.values()]
     .filter(role => role.id !== guild.id && !role.managed)
     .sort((a, b) => Number(b.position || 0) - Number(a.position || 0));
