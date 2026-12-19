@@ -31,6 +31,11 @@ async function startPersonalLink(interaction, client) {
     const config = await getGuildConfig(client, interaction.guild.id);
     const verification = config.verification || {};
     const verifiedRole = verification.verifiedRoleId || verification.roleId;
+    if (!verification.web?.enabled) {
+      return InteractionHelper.safeEditReply(interaction, {
+        content: 'Web verification is temporarily paused. Please try again later or contact a server administrator.',
+      });
+    }
     if (verifiedRole && member.roles.cache.has(verifiedRole)) {
       return InteractionHelper.safeEditReply(interaction, { content: 'You are already verified.' });
     }
