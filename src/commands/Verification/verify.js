@@ -193,7 +193,10 @@ export default {
         verifiedRoleId: verifiedRole.id,
         unverifiedRoleId: unverifiedRole.id,
         autoVerify: { ...(old.autoVerify || {}), enabled: false },
-        web: { ...getVerificationWebSettings(current), enabled: true },
+        web: {
+          ...getVerificationWebSettings(current),
+          enabled: old.mode === 'web' && old.web ? old.web.enabled !== false : true,
+        },
       };
       await setGuildConfig(client, guild.id, current);
 
