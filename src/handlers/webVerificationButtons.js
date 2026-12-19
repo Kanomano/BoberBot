@@ -30,6 +30,7 @@ async function startPersonalLink(interaction, client) {
     const member = await interaction.guild.members.fetch(interaction.user.id);
     const config = await getGuildConfig(client, interaction.guild.id);
     const verification = config.verification || {};
+    const settings = getVerificationWebSettings(config);
     const verifiedRole = verification.verifiedRoleId || verification.roleId;
     if (!verification.web?.enabled) {
       return InteractionHelper.safeEditReply(interaction, {
@@ -41,21 +42,23 @@ async function startPersonalLink(interaction, client) {
     }
     const session = await createWebVerificationSession(client, interaction.guild.id, interaction.user.id);
     let dmSent = false;
-    try {
-      await interaction.user.send({
-        content: 'Your personal BoberBot verification link for **' + interaction.guild.name + '**:\n' + session.url + '\nComplete the Cloudflare check, then enter the code sent here.',
-        allowedMentions: { parse: [] },
-      });
-      dmSent = true;
-    } catch (error) {
-      logger.info('Could not DM personal verification link from panel button', {
-        guildId: interaction.guild.id, userId: interaction.user.id, reason: error.message,
-      });
+    if (settings.dmEnabled) {
+      try {
+        await interaction.user.send({
+          content: 'Your personal BoberBot verification link for **' + interaction.guild.name + '**:\n' + session.url + '\nComplete the Cloudflare check, then enter the code sent here.',
+          allowedMentions: { parse: [] },
+        });
+        dmSent = true;
+      } catch (error) {
+        logger.info('Could not DM personal verification link from panel button', {
+          guildId: interaction.guild.id, userId: interaction.user.id, reason: error.message,
+        });
+      }
     }
     return InteractionHelper.safeEditReply(interaction, {
       content: dmSent
         ? 'I sent your personal verification link in a Discord DM.'
-        : 'I could not DM you. Open this personal verification link in your browser:\n' + session.url,
+        : 'Open your personal verification link in this private message:\n' + session.url + '\n\nAfter completing Cloudflare, you must allow Discord DMs to receive the one-time code.',
     });
   } catch (error) {
     logger.warn('Could not create personal web verification link', {
