@@ -57,7 +57,7 @@ function adminPanel(guild, settings, scan, restrictions = null) {
     : scan?.status === 'completed'
       ? 'Completed · ' + scan.processed + ' processed'
       : scan?.status === 'failed'
-        ? 'Failed · ' + (scan.error || 'see logs')
+        ? 'Failed · check the status and try again'
         : 'Not started';
   return {
     embeds: [new EmbedBuilder()
