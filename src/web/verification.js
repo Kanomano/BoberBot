@@ -99,8 +99,13 @@ export function createVerificationRouter(client) {
     window.push(now);
     requestWindows.set(key, window);
     if (requestWindows.size > 5000) {
-      for (const [ip, timestamps] of requestWindows) {
-        if (!timestamps.some(timestamp => timestamp > now - 60000)) requestWindows.delete(ip);
+      for (const [key, timestamps] of requestWindows) {
+        if (!timestamps.some(timestamp => timestamp > now - 60000)) requestWindows.delete(key);
+      }
+      while (requestWindows.size > 5000) {
+        const oldestKey = requestWindows.keys().next().value;
+        if (!oldestKey) break;
+        requestWindows.delete(oldestKey);
       }
     }
     next();
