@@ -247,14 +247,12 @@ async function registerGuildDashboardCommand(client, clientId) {
         return;
     }
 
-    let guilds;
-    try {
-        guilds = await client.guilds.fetch();
-    } catch (error) {
-        logger.warn('Could not fetch guilds for web verification dashboard registration:', error.message);
+    if (!client.isReady()) {
+        logger.warn('Discord client is not ready; skipping guild dashboard command registration.');
         return;
     }
 
+    const guilds = client.guilds.cache;
     const commandJson = command.data.toJSON();
     for (const guild of guilds.values()) {
         const route = `/applications/${clientId}/guilds/${guild.id}/commands`;
