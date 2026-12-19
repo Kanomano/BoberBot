@@ -43,7 +43,7 @@ export default {
         guildId: interaction.guild.id, error: error.message,
       });
       return interaction.reply({
-        content: 'Settings were not saved: ' + String(error.message || error).slice(0, 800),
+        content: 'Settings were not saved. Check the entered values and try again.',
         flags: MessageFlags.Ephemeral,
       });
     }
