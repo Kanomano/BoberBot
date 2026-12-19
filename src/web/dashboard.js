@@ -747,18 +747,65 @@ function safeTokenEqual(left, right) {
 
 function trustedPostOrigin(req) {
   try {
-    const expected = getBaseUrl().origin;
+    const allowedOrigins = new Set([getBaseUrl().origin]);
+    const hostHeaders = [
+      req.get('x-forwarded-host'),
+      req.get('host'),
+    ];
+
+    for (const rawHeader of hostHeaders) {
+      if (typeof rawHeader !== 'string' || !rawHeader.trim()) continue;
+      const host = rawHeader.split(',')[0].trim();
+      try {
+        const candidate = new URL('https://' + host);
+        if (candidate.username || candidate.password || candidate.pathname !== '/' ||
+            candidate.search || candidate.hash) {
+          continue;
+        }
+        allowedOrigins.add(candidate.origin);
+      } catch {
+        // Ignore malformed proxy host headers; the configured public URL remains authoritative.
+      }
+    }
+
     const origin = req.get('origin');
-    if (origin) return new URL(origin).origin === expected;
+    if (origin) {
+      const parsedOrigin = new URL(origin);
+      return parsedOrigin.protocol === 'https:' && allowedOrigins.has(parsedOrigin.origin);
+    }
+
     const referer = req.get('referer');
-    return !referer || new URL(referer).origin === expected;
+    if (referer) {
+      const parsedReferer = new URL(referer);
+      return parsedReferer.protocol === 'https:' && allowedOrigins.has(parsedReferer.origin);
+    }
+
+    // Some privacy-focused clients omit both headers. The per-session,
+    // cryptographically random form token is still required below.
+    return true;
   } catch {
     return false;
   }
 }
 
 function checkCsrf(req, session) {
-  return trustedPostOrigin(req) && safeTokenEqual(req.body?._csrf, session.csrfToken);
+  const originValid = trustedPostOrigin(req);
+  const tokenPresent = typeof req.body?._csrf === 'string';
+  const tokenValid = safeTokenEqual(req.body?._csrf, session.csrfToken);
+
+  if (!originValid || !tokenValid) {
+    logger.warn('Dashboard CSRF validation rejected a form submission', {
+      guildId: req.params.guildId || null,
+      origin: req.get('origin') || null,
+      requestHost: req.get('host') || null,
+      forwardedHost: req.get('x-forwarded-host') || null,
+      originValid,
+      tokenPresent,
+      tokenValid,
+    });
+  }
+
+  return originValid && tokenValid;
 }
 
 function pruneExpiredRecords() {
