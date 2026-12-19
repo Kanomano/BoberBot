@@ -100,20 +100,27 @@ class TitanBot extends Client {
     const configuredPort = Number(process.env.SERVER_PORT || process.env.PORT || this.config.api?.port || 3000);
     const maxPortRetryAttempts = Number(process.env.PORT_RETRY_ATTEMPTS || 5);
     const host = process.env.WEB_HOST || '0.0.0.0';
-    const corsOrigin = this.config.api?.cors?.origin || '*';
-    
+    app.disable('x-powered-by');
+    app.set('trust proxy', 1);
+    const corsOrigin = this.config.api?.cors?.origin || [];
+    const allowedOrigins = (Array.isArray(corsOrigin) ? corsOrigin : [corsOrigin])
+      .map(origin => String(origin).trim())
+      .filter(origin => origin && origin !== '*');
+
     app.use((req, res, next) => {
-      const allowedOrigins = Array.isArray(corsOrigin) ? corsOrigin : [corsOrigin];
       const origin = req.headers.origin;
-      
-      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-        res.header('Access-Control-Allow-Origin', origin || '*');
+      const isAllowed = typeof origin === 'string' && allowedOrigins.includes(origin);
+
+      if (isAllowed) {
+        res.header('Access-Control-Allow-Origin', origin);
+        res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.vary('Origin');
       }
-      res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-      
+
       if (req.method === 'OPTIONS') {
-        return res.sendStatus(200);
+        if (origin && !isAllowed) return res.sendStatus(403);
+        return res.sendStatus(204);
       }
       next();
     });
@@ -123,22 +130,26 @@ class TitanBot extends Client {
     const maxRequests = this.config.api?.rateLimit?.max || 100;
     
     app.use((req, res, next) => {
-      const ip = req.ip;
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
       const now = Date.now();
       const windowStart = now - windowMs;
-      
-      if (!requestCounts.has(ip)) {
-        requestCounts.set(ip, []);
-      }
-      
-      const times = requestCounts.get(ip).filter(t => t > windowStart);
-      
+
+      const times = (requestCounts.get(ip) || []).filter(timestamp => timestamp > windowStart);
       if (times.length >= maxRequests) {
         return res.status(429).json({ error: 'Too many requests' });
       }
-      
+
       times.push(now);
       requestCounts.set(ip, times);
+
+      if (requestCounts.size > 5000) {
+        for (const [key, timestamps] of requestCounts) {
+          const recent = timestamps.filter(timestamp => timestamp > windowStart);
+          if (recent.length) requestCounts.set(key, recent);
+          else requestCounts.delete(key);
+        }
+      }
+
       next();
     });
 
@@ -146,47 +157,13 @@ class TitanBot extends Client {
     app.use(createVerificationRouter(this));
 
     app.get('/health', (req, res) => {
-      const dbStatus = this.db?.getStatus?.() || { isDegraded: 'unknown' };
-      const status = {
-        status: 'healthy',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        database: {
-          connected: dbStatus.connectionType !== 'none',
-          degraded: dbStatus.isDegraded,
-          type: dbStatus.connectionType
-        }
-      };
-      res.status(200).json(status);
+      res.status(200).json({ status: 'ok' });
     });
 
     app.get('/ready', (req, res) => {
-      const dbStatus = this.db?.getStatus?.() || { isDegraded: true, connectionType: 'none' };
-      const isReady = this.isReady() && dbStatus.isAvailable;
-
-      const metrics = {
-        guildCount: this.guilds?.cache?.size ?? 0,
-        commandCount: this.commands?.size ?? 0,
-        database: {
-          mode: dbStatus.connectionType,
-          degraded: dbStatus.isDegraded,
-          degradedReason: dbStatus.degradedReason ?? null,
-        },
-      };
-
-      if (isReady) {
-        return res.status(200).json({
-          ready: true,
-          message: 'Bot is ready',
-          metrics,
-        });
-      }
-
-      res.status(503).json({
-        ready: false,
-        reason: !this.isReady() ? 'Bot not Ready' : 'Persistent storage unavailable',
-        metrics,
-      });
+      const dbStatus = this.db?.getStatus?.() || { isAvailable: false };
+      const ready = this.isReady() && Boolean(dbStatus.isAvailable);
+      return res.status(ready ? 200 : 503).json({ ready });
     });
 
     app.get('/', (req, res) => {
