@@ -21,6 +21,12 @@ import {
   getJoinToCreateConfig,
   saveJoinToCreateConfig,
 } from '../utils/database.js';
+import {
+  COUNTER_TYPE_CONFIG,
+  getServerCounters,
+  saveServerCounters,
+  updateCounter,
+} from '../services/serverstatsService.js';
 
 const OAUTH_STATES = new Map();
 const DASHBOARD_SESSIONS = new Map();
@@ -183,6 +189,8 @@ function getNotice(key) {
     'saved-leveling': ['success', 'Leveling settings saved.'],
     'saved-applications': ['success', 'Application settings saved.'],
     'saved-voice': ['success', 'Join-to-create settings saved.'],
+    'saved-counters': ['success', 'Server statistics saved and selected channels refreshed.'],
+    'saved-counters-warning': ['info', 'Counter configuration saved, but one or more channels could not be renamed. Check BoberBot permissions.'],
     paused: ['success', 'Verification paused. Existing links remain valid until they expire.'],
     resumed: ['success', 'Verification resumed. Fresh links are being sent to members who still need verification.'],
     scan: ['success', 'Member rescan started. Progress appears in Statistics.'],
@@ -211,6 +219,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const levelingConfig = modules.leveling || {};
   const applicationSettings = modules.applications || {};
   const joinToCreateConfig = modules.joinToCreate || {};
+  const serverCounters = Array.isArray(modules.serverCounters) ? modules.serverCounters : [];
   const verificationSettings = getVerificationWebSettings(config);
   const verificationConfigured = Boolean(verification.enabled && verification.mode === 'web' && verification.web);
   const verificationEnabled = verificationConfigured && verificationSettings.enabled !== false;
@@ -221,6 +230,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
   const verifiedRoleObject = verifiedRole ? guild.roles.cache.get(verifiedRole) : null;
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
 
+  const mutableChannels = [...guild.channels.cache.values()].filter(channel => !channel?.isThread?.());
   const voiceChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 2).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const categoryChannels = [...guild.channels.cache.values()].filter(channel => channel?.type === 4).sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
   const textChannels = [...guild.channels.cache.values()]
@@ -247,6 +257,15 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) +
       '</label><select id="' + escapeHtml(name) + '" name="' + escapeHtml(name) +
       '" multiple size="4">' + options + '</select><span class="meta">Use Ctrl or Command to select multiple trigger channels.</span></div>';
+  };
+  const counterChannelSelect = (name, label, selected) => {
+    const options = mutableChannels.map(channel =>
+      '<option value="' + escapeHtml(channel.id) + '"' + (channel.id === selected ? ' selected' : '') + '>' +
+      escapeHtml(channel.name) + ' (' + escapeHtml(channel.type === 2 ? 'Voice' : channel.type === 4 ? 'Category' : 'Text/Other') + ')</option>'
+    ).join('');
+    return '<div class="field"><label for="' + escapeHtml(name) + '">' + escapeHtml(label) +
+      '</label><select id="' + escapeHtml(name) + '" name="' + escapeHtml(name) +
+      '"><option value="">Disabled</option>' + options + '</select></div>';
   };
   const categorySelect = (name, label, selected) => {
     const options = categoryChannels.map(channel =>
@@ -373,6 +392,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<a href="#leveling"><span class="nav-icon">★</span>Leveling</a>' +
     '<a href="#applications"><span class="nav-icon">▣</span>Applications</a>' +
     '<a href="#voice"><span class="nav-icon">♫</span>Voice rooms</a>' +
+    '<a href="#serverstats"><span class="nav-icon">◷</span>Server stats</a>' +
     '<a href="#logging"><span class="nav-icon">▤</span>Logging & tickets</a>' +
     '<a href="#verification"><span class="nav-icon">✓</span>Verification</a>' +
     '<a href="#modules"><span class="nav-icon">▦</span>Modules</a>' +
@@ -400,6 +420,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Applications', 'Application workflow and review settings.', applicationsConfigured, 'Enabled', 'Disabled', 'applications') +
     moduleCard('Leveling', 'XP and level-up configuration.', levelingConfigured, 'Enabled', 'Disabled', 'leveling') +
     moduleCard('Join to Create', 'Temporary voice rooms.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
+    moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
     '</div></div><div class="panel-card"><div class="eyebrow">Live status</div><h2>Bot connection</h2><div class="info-list">' +
     '<div class="info-row"><span>Gateway latency</span><strong>' + escapeHtml(ping) + '</strong></div>' +
     '<div class="info-row"><span>Process uptime</span><strong>' + escapeHtml(uptime) + '</strong></div>' +
@@ -483,6 +504,17 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '</div><p class="muted-line" style="margin-top:12px">Only voice channels from this server can be used as triggers, and only category channels can be selected as the destination category.</p>' +
     formClose('Save voice settings') + '</div></section>';
 
+  const serverStatsSection =
+    '<section class="section-block" id="serverstats"><div class="section-heading"><div><div class="eyebrow">Automatic channel names</div><h2>Server statistics</h2><p>Choose channels that BoberBot updates with live member and bot counts.</p></div>' +
+    statePill(serverCounters.some(counter => counter.enabled !== false), 'Counters configured', 'No counters configured') + '</div>' +
+    '<div class="panel-card">' + formOpen('serverstats') +
+    '<div class="form-grid">' +
+    counterChannelSelect('counter_members', 'Total members + bots', serverCounters.find(counter => counter.type === 'members')?.channelId || '') +
+    counterChannelSelect('counter_members_only', 'Human members', serverCounters.find(counter => counter.type === 'members_only')?.channelId || '') +
+    counterChannelSelect('counter_bots', 'Bots only', serverCounters.find(counter => counter.type === 'bots')?.channelId || '') +
+    '</div><p class="muted-line" style="margin-top:12px">BoberBot renames the selected Discord channels using its existing counter format. Clearing a selection removes that counter from the scheduled updates; it does not delete the channel.</p>' +
+    formClose('Save server statistics') + '</div></section>';
+
   const loggingSection =
     '<section class="section-block" id="logging"><div class="section-heading"><div><div class="eyebrow">Audit trail & support</div><h2>Logging and tickets</h2><p>Choose channels used by existing logging and ticket services.</p></div>' +
     statePill(Boolean(logging.enabled), 'Logging enabled', 'Logging disabled') + '</div>' +
@@ -515,6 +547,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     moduleCard('Leveling', 'XP, cooldown and level-up settings.', levelingConfigured, 'Enabled', 'Disabled', 'leveling') +
     moduleCard('Applications', 'Application workflow and retention settings.', applicationsConfigured, 'Enabled', 'Disabled', 'applications') +
     moduleCard('Join to Create', 'Temporary voice room settings.', joinToCreateConfigured, 'Enabled', 'Disabled', 'voice') +
+    moduleCard('Server statistics', 'Automatic channel-name counters.', serverCounters.length > 0, serverCounters.length + ' configured', 'Not configured', 'serverstats') +
     '</div><div class="notice" style="margin-top:13px">Modules without an existing server-settings API are not given fake switches here. Their command functionality remains available in Discord; this panel exposes the settings that the current backend can safely save.</div></section>';
 
   const system =
@@ -533,7 +566,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey, client, 
     '<div class="dashboard">' + sidebar +
     '<div class="content"><div class="content-header"><div><div class="eyebrow">BoberBot control panel</div><div class="muted small">Server administration</div></div>' +
     '<div class="account"><span>Signed in as ' + escapeHtml(displayName) + '</span>' + logoutForm(session.csrfToken) + '</div></div>' +
-    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + loggingSection + verificationSection + modulesSection + system +
+    noticeMarkup + overview + moderation + community + levelingSection + applicationsSection + voiceSection + serverStatsSection + loggingSection + verificationSection + modulesSection + system +
     '</div></div>',
     guild.name + ' · BoberBot Dashboard'
   );
@@ -830,17 +863,18 @@ export function createDashboardRouter(client) {
     try {
       const access = await authorizeGuildRequest(client, req);
       if (access.error) return sendAccessError(res, access.error);
-      const [config, scan, welcome, leveling, applications, joinToCreate] = await Promise.all([
+      const [config, scan, welcome, leveling, applications, joinToCreate, serverCounters] = await Promise.all([
         getGuildConfig(client, access.guild.id),
         getVerificationScanState(client, access.guild.id),
         getWelcomeConfig(client, access.guild.id),
         getLevelingConfig(client, access.guild.id),
         getApplicationSettings(client, access.guild.id),
         getJoinToCreateConfig(client, access.guild.id),
+        getServerCounters(client, access.guild.id),
       ]);
       return res.status(200).type('html').send(renderServerDashboard(
         access.session, access.guild, config, scan, req.query.notice, client,
-        { welcome, leveling, applications, joinToCreate }
+        { welcome, leveling, applications, joinToCreate, serverCounters }
       ));
     } catch (error) {
       logger.warn('Could not render dashboard server page', { error: error.message });
@@ -1135,6 +1169,46 @@ export function createDashboardRouter(client) {
         userLimit,
       });
       return saved ? 'saved-voice' : 'failed';
+    })
+  );
+
+
+  router.post('/dashboard/server/:guildId/settings/serverstats', (req, res) =>
+    handleProtectedPost(req, res, 'server-statistics-settings', async guild => {
+      const currentCounters = await getServerCounters(client, guild.id);
+      const types = Object.keys(COUNTER_TYPE_CONFIG);
+      const selected = types.map(type => ({
+        type,
+        channelId: String(req.body?.['counter_' + type] || '').trim(),
+      }));
+      const channelIds = selected.map(counter => counter.channelId).filter(Boolean);
+      if (new Set(channelIds).size !== channelIds.length) return 'invalid';
+
+      for (const counter of selected) {
+        if (!counter.channelId) continue;
+        if (!/^\d{17,20}$/.test(counter.channelId)) return 'invalid';
+        const channel = guild.channels.cache.get(counter.channelId);
+        if (!channel || channel.isThread?.()) return 'invalid';
+        if (channel.manageable === false) return 'invalid';
+      }
+
+      const nextCounters = selected.filter(counter => counter.channelId).map(counter => {
+        const previous = currentCounters.find(item => item.type === counter.type);
+        return {
+          id: previous?.id || randomBytes(8).toString('hex'),
+          type: counter.type,
+          channelId: counter.channelId,
+          guildId: guild.id,
+          createdAt: previous?.createdAt || new Date().toISOString(),
+          enabled: true,
+        };
+      });
+
+      const saved = await saveServerCounters(client, guild.id, nextCounters);
+      if (!saved) return 'failed';
+
+      const results = await Promise.all(nextCounters.map(counter => updateCounter(client, guild, counter)));
+      return results.every(Boolean) ? 'saved-counters' : 'saved-counters-warning';
     })
   );
 
