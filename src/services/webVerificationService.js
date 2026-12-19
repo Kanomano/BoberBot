@@ -174,6 +174,7 @@ export async function createWebVerificationSession(client, guildId, userId) {
 }
 
 export async function startWebVerificationForMember(member, client, options = {}) {
+  if (member.user?.bot) return { started: false, reason: 'bot_member' };
   const guildConfig = await getGuildConfig(client, member.guild.id);
   const verification = guildConfig?.verification;
   const settings = getSettings(guildConfig);
@@ -296,7 +297,7 @@ async function validateTurnstile(responseToken, remoteIp) {
     });
     return { success: false, reason: 'hostname_mismatch' };
   }
-  if (result.action && result.action !== 'boberbot_verify') {
+  if (String(result.action || '') !== 'boberbot_verify') {
     return { success: false, reason: 'action_mismatch' };
   }
   return { success: true };
@@ -336,6 +337,9 @@ export async function resendVerificationCode(client, token) {
     if (!session) return { success: false, reason: 'link_invalid' };
     if (session.state === 'completed') return { success: false, reason: 'already_verified' };
     if (!session.captchaVerified) return { success: false, reason: 'captcha_required' };
+    if (session.lockedUntil && Date.now() < session.lockedUntil) {
+      return { success: false, reason: 'locked', retryAt: session.lockedUntil };
+    }
     if (session.lastCodeSentAt && Date.now() - session.lastCodeSentAt < 30000) {
       return { success: false, reason: 'cooldown' };
     }
@@ -433,43 +437,52 @@ async function runMemberScan(client, guild, state) {
     for (const member of sorted) {
       if (state.lastProcessedUserId && BigInt(member.id) <= BigInt(state.lastProcessedUserId)) continue;
 
-      if (!member.user.bot) {
-        if (member.roles.cache.has(verifiedRoleId)) {
-          state.verified += 1;
-        } else {
-          if (!state.resendOnly && !member.roles.cache.has(unverifiedRoleId)) {
-            await member.roles.add(unverifiedRoleId, 'BoberBot web verification rollout');
-          }
+      try {
+        if (!member.user.bot) {
+          if (member.roles.cache.has(verifiedRoleId)) {
+            state.verified += 1;
+          } else {
+            if (!state.resendOnly && !member.roles.cache.has(unverifiedRoleId)) {
+              await member.roles.add(unverifiedRoleId, 'BoberBot web verification rollout');
+            }
 
-          if (member.roles.cache.has(unverifiedRoleId) || !state.resendOnly) {
-            const session = await createWebVerificationSession(client, guild.id, member.id);
-            state.unverified += 1;
-            if (state.resendOnly) state.resent += 1;
+            if (member.roles.cache.has(unverifiedRoleId) || !state.resendOnly) {
+              const session = await createWebVerificationSession(client, guild.id, member.id);
+              state.unverified += 1;
+              if (state.resendOnly) state.resent += 1;
 
-            const settings = getSettings(guildConfig);
-            if (settings.dmEnabled) {
-              try {
-                await member.send({
-                  content: [
-                    'Your **' + guild.name + '** server verification is required.',
-                    'Open your personal verification link:',
-                    session.url,
-                    'The link expires in ' + settings.linkTtlMinutes + ' minutes. Complete the Cloudflare check and then enter the code sent to you in Discord.',
-                  ].join('\n'),
-                  allowedMentions: { parse: [] },
-                });
-                state.dmsSent += 1;
-              } catch (error) {
-                state.dmsFailed += 1;
-                logger.info('Could not send member-scan verification DM', {
-                  guildId: guild.id,
-                  userId: member.id,
-                  reason: error.message,
-                });
+              const settings = getSettings(guildConfig);
+              if (settings.dmEnabled) {
+                try {
+                  await member.send({
+                    content: [
+                      'Your **' + guild.name + '** server verification is required.',
+                      'Open your personal verification link:',
+                      session.url,
+                      'The link expires in ' + settings.linkTtlMinutes + ' minutes. Complete the Cloudflare check and then enter the code sent to you in Discord.',
+                    ].join('\\n'),
+                    allowedMentions: { parse: [] },
+                  });
+                  state.dmsSent += 1;
+                } catch (error) {
+                  state.dmsFailed += 1;
+                  logger.info('Could not send member-scan verification DM', {
+                    guildId: guild.id,
+                    userId: member.id,
+                    reason: error.message,
+                  });
+                }
               }
             }
           }
         }
+      } catch (error) {
+        state.errors += 1;
+        logger.warn('Verification member scan skipped a member after an error', {
+          guildId: guild.id,
+          userId: member.id,
+          error: error.message,
+        });
       }
 
       state.processed += 1;
