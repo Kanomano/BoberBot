@@ -112,6 +112,25 @@ Dashboard login sessions are stored in memory for up to two hours and are cleare
 
 Never commit `DISCORD_CLIENT_SECRET` to GitHub or post it in Discord.
 
+### Web Dashboard with Discord Login
+
+The `/webverify-dashboard` command includes a **Web Dashboard Setup** link. The web dashboard uses Discord OAuth2 sign-in; there is no separate BoberBot username or password to create. The user signs in on Discord's official authorization page, then chooses one of their servers.
+
+In the Discord Developer Portal, add this exact OAuth2 Redirect URL:
+
+`https://boberbot.apps.bot-hosting.cloud/dashboard/callback`
+
+Add these variables in Bot-Hosting:
+
+- `DISCORD_CLIENT_SECRET` — the OAuth2 Client Secret from the same Discord application as `CLIENT_ID`. Keep it private.
+- `DASHBOARD_REDIRECT_URI` — exactly `https://boberbot.apps.bot-hosting.cloud/dashboard/callback`.
+
+The existing `CLIENT_ID` is reused. The dashboard requests only the `identify` and `guilds` scopes; it does not request the user's email or Discord password. It lists only servers where the signed-in user has Owner, Administrator, or Manage Server permission and BoberBot is installed. The selected server's current permissions are checked again by the bot before its dashboard page is shown.
+
+Dashboard login sessions are stored in memory for up to two hours and are cleared when the bot restarts. The first web dashboard version shows verification status and scan information. The existing action controls (settings, pause/resume, rescan, and verification-DM cleanup/resend) remain available in the Discord `/webverify-dashboard` panel.
+
+Never commit `DISCORD_CLIENT_SECRET` to GitHub or post it in Discord.
+
 Default timings are a 60-minute link, a 5-minute code, five code attempts, and a 15-minute lockout. The actual Cloudflare challenge token expires after five minutes independently.
 
 ### Member flow
