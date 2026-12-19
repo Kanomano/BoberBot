@@ -125,8 +125,16 @@ export default {
       const verifiedRole = await findOrCreateRole(guild, old.verifiedRoleId || old.roleId, 'Verified', 0x43b581);
       const unverifiedRole = await findOrCreateRole(guild, old.unverifiedRoleId, 'Unverified', 0x747f8d);
       const botTop = botMember.roles.highest.position;
-      if (verifiedRole.managed || unverifiedRole.managed || verifiedRole.position >= botTop || unverifiedRole.position >= botTop) {
-        throw new Error('Move the BoberBot role above the Verified and Unverified roles, then run setup again.');
+      if (
+        verifiedRole.id === guild.id ||
+        unverifiedRole.id === guild.id ||
+        verifiedRole.id === unverifiedRole.id ||
+        verifiedRole.managed ||
+        unverifiedRole.managed ||
+        verifiedRole.position >= botTop ||
+        unverifiedRole.position >= botTop
+      ) {
+        throw new Error('Move the BoberBot role above two separate, normal Verified and Unverified roles, then run setup again.');
       }
 
       let channel = old.channelId ? guild.channels.cache.get(old.channelId) : null;
@@ -141,12 +149,27 @@ export default {
             { id: guild.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] },
             { id: unverifiedRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] },
             { id: verifiedRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] },
+            { id: botMember.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory] },
           ],
           reason: 'BoberBot web verification setup',
         });
       } else {
         await channel.permissionOverwrites.edit(guild.id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false });
         await channel.permissionOverwrites.edit(unverifiedRole.id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false });
+        await channel.permissionOverwrites.edit(botMember.id, {
+          ViewChannel: true,
+          ReadMessageHistory: true,
+          SendMessages: true,
+          EmbedLinks: true,
+        });
+      }
+      const botChannelPermissions = channel.permissionsFor(botMember);
+      if (!botChannelPermissions?.has([
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.EmbedLinks,
+      ])) {
+        throw new Error('I need View Channel, Send Messages and Embed Links in #verify.');
       }
 
       const restrictions = await protectExistingChannels(guild, channel, unverifiedRole);
