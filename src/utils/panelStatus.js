@@ -119,6 +119,14 @@ export async function getTicketPanelStatus(client, guild, config) {
 }
 
 export async function getVerificationPanelStatus(client, guild, config) {
+    const webPanel = await getBotPanelStatus(client, guild, {
+        channelId: config?.channelId,
+        messageId: config?.messageId,
+        buttonCustomId: 'webverify_start',
+    });
+    if (webPanel.exists || webPanel.reason === 'channel_missing' || webPanel.reason === 'no_channel') {
+        return webPanel;
+    }
     return getBotPanelStatus(client, guild, {
         channelId: config?.channelId,
         messageId: config?.messageId,
