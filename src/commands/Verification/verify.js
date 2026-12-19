@@ -115,6 +115,8 @@ export default {
     try {
       validateEnvironment();
       const guild = interaction.guild;
+      await guild.roles.fetch();
+      await guild.channels.fetch();
       const botMember = guild.members.me;
       if (!botMember?.permissions.has(PermissionFlagsBits.ManageRoles) || !botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
         throw new Error('I need Manage Roles and Manage Channels permissions.');
