@@ -124,6 +124,7 @@ export default {
       const old = current.verification || {};
       const verifiedRole = await findOrCreateRole(guild, old.verifiedRoleId || old.roleId, 'Verified', 0x43b581);
       const unverifiedRole = await findOrCreateRole(guild, old.unverifiedRoleId, 'Unverified', 0x747f8d);
+      await unverifiedRole.setPermissions([], 'BoberBot Unverified role must not grant server permissions');
       const botTop = botMember.roles.highest.position;
       if (
         verifiedRole.id === guild.id ||
