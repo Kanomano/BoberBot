@@ -65,6 +65,7 @@ function adminPanel(guild, settings, scan, restrictions) {
       .setTitle('BoberBot Verification · Admin')
       .setDescription('Web verification is active for **' + guild.name + '**.')
       .addFields(
+        { name: 'Status', value: settings.enabled ? 'Enabled' : 'Paused', inline: true },
         { name: 'Link lifetime', value: settings.linkTtlMinutes + ' minutes', inline: true },
         { name: 'Code lifetime', value: settings.codeTtlMinutes + ' minutes', inline: true },
         { name: 'Code attempts', value: String(settings.maxCodeAttempts), inline: true },
@@ -74,6 +75,7 @@ function adminPanel(guild, settings, scan, restrictions) {
       )
       .setFooter({ text: 'Manage Server permission required for controls.' })],
     components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('webverify_admin_toggle').setLabel('Pause / Resume').setStyle(ButtonStyle.Danger).setEmoji('⏯️'),
       new ButtonBuilder().setCustomId('webverify_admin_settings').setLabel('Settings').setStyle(ButtonStyle.Primary).setEmoji('⚙️'),
       new ButtonBuilder().setCustomId('webverify_admin_rescan').setLabel('Rescan members').setStyle(ButtonStyle.Secondary).setEmoji('👥'),
       new ButtonBuilder().setCustomId('webverify_admin_resend').setLabel('Resend DMs').setStyle(ButtonStyle.Secondary).setEmoji('✉️'),
