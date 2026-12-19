@@ -68,7 +68,7 @@ function renderVerificationPage(siteKey, token, state) {
     "window.onBoberTurnstile=function(challengeToken){status(captchaStatus,'Checking with Cloudflare…');",
     "post('/api/verify/'+encodeURIComponent(token)+'/captcha',{token:challengeToken}).then(function(result){",
     "if(result.success){showCode();status(codeStatus,'A one-time code was sent to your Discord DMs.','success');}",
-    "else if(result.reason==='dm_failed'){status(captchaStatus,'Cloudflare passed, but I could not DM you. Enable server DMs and try the resend button after opening this page again.','error');}",
+    "else if(result.reason==='dm_failed'){showCode();status(codeStatus,'Cloudflare passed, but I could not DM you. Enable server DMs, then use Send a new code.','error');}",
     "else{status(captchaStatus,'The security check could not be validated. Please try again.','error');if(window.turnstile)window.turnstile.reset();}",
     "}).catch(function(){status(captchaStatus,'Network error. Please try again.','error');if(window.turnstile)window.turnstile.reset();});};",
     "window.onBoberTurnstileError=function(){status(captchaStatus,'Cloudflare could not load. Check your connection and reload the page.','error');};",
