@@ -441,7 +441,7 @@ async function deleteVerificationDms(member, botUserId) {
         if (message.author?.id !== botUserId) continue;
 
         const body = String(message.content || '');
-        const isVerificationLink = /\\/verify\\/[A-Za-z0-9_-]{20,}/.test(body);
+        const isVerificationLink = /\/verify\/[A-Za-z0-9_-]{20,}/.test(body);
         const isVerificationCode = /BoberBot verification code/i.test(body);
         if (!isVerificationLink && !isVerificationCode) continue;
 
