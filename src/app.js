@@ -14,9 +14,9 @@ import { checkGiveaways } from './services/giveawayService.js';
 import { loadCommands, registerCommands as registerSlashCommands } from './handlers/loaders/commandLoader.js';
 import { runSafeTask, handleTaskError, ErrorCodes } from './utils/errorHandler.js';
 import { initializeMusic } from './services/music/riffySetup.js';
+import createVerificationRouter from './web/verification.js';
+import createDashboardRouter from './web/dashboard.js';
 import { shutdownMusic } from './services/music/playerHandler.js';
-import pkg from '../package.json' with { type: 'json' };
-import { EXPECTED_SCHEMA_VERSION, EXPECTED_SCHEMA_LABEL } from './config/database/schemaVersion.js';
 
 class TitanBot extends Client {
   constructor() {
@@ -114,20 +114,27 @@ class TitanBot extends Client {
     const configuredPort = Number(this.config.api?.port || process.env.PORT || 3000);
     const maxPortRetryAttempts = Number(process.env.PORT_RETRY_ATTEMPTS || 5);
     const host = process.env.WEB_HOST || '0.0.0.0';
-    const corsOrigin = this.config.api?.cors?.origin || '*';
-    
+    app.disable('x-powered-by');
+    app.set('trust proxy', 1);
+    const corsOrigin = this.config.api?.cors?.origin || [];
+    const allowedOrigins = (Array.isArray(corsOrigin) ? corsOrigin : [corsOrigin])
+      .map(origin => String(origin).trim())
+      .filter(origin => origin && origin !== '*');
+
     app.use((req, res, next) => {
-      const allowedOrigins = Array.isArray(corsOrigin) ? corsOrigin : [corsOrigin];
       const origin = req.headers.origin;
-      
-      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-        res.header('Access-Control-Allow-Origin', origin || '*');
+      const isAllowed = typeof origin === 'string' && allowedOrigins.includes(origin);
+
+      if (isAllowed) {
+        res.header('Access-Control-Allow-Origin', origin);
+        res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.vary('Origin');
       }
-      res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-      
+
       if (req.method === 'OPTIONS') {
-        return res.sendStatus(200);
+        if (origin && !isAllowed) return res.sendStatus(403);
+        return res.sendStatus(204);
       }
       next();
     });
@@ -137,77 +144,66 @@ class TitanBot extends Client {
     const maxRequests = this.config.api?.rateLimit?.max || 100;
     
     app.use((req, res, next) => {
-      const ip = req.ip;
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
       const now = Date.now();
       const windowStart = now - windowMs;
-      
-      if (!requestCounts.has(ip)) {
-        requestCounts.set(ip, []);
-      }
-      
-      const times = requestCounts.get(ip).filter(t => t > windowStart);
-      
+      const times = (requestCounts.get(ip) || []).filter(timestamp => timestamp > windowStart);
+
       if (times.length >= maxRequests) {
         return res.status(429).json({ error: 'Too many requests' });
       }
-      
+
       times.push(now);
       requestCounts.set(ip, times);
+
+      if (requestCounts.size > 5000) {
+        for (const [key, timestamps] of requestCounts) {
+          const recent = timestamps.filter(timestamp => timestamp > windowStart);
+          if (recent.length) requestCounts.set(key, recent);
+          else requestCounts.delete(key);
+        }
+        while (requestCounts.size > 5000) {
+          const oldestKey = requestCounts.keys().next().value;
+          if (!oldestKey) break;
+          requestCounts.delete(oldestKey);
+        }
+      }
+
       next();
     });
 
+    app.use(createDashboardRouter(this));
+    app.use(createVerificationRouter(this));
+
     app.get('/health', (req, res) => {
-      const dbStatus = this.db?.getStatus?.() || { isDegraded: 'unknown' };
-      const status = {
-        status: 'healthy',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        database: {
-          connected: dbStatus.connectionType !== 'none',
-          degraded: dbStatus.isDegraded,
-          type: dbStatus.connectionType
-        }
-      };
-      res.status(200).json(status);
+      res.status(200).json({ status: 'ok' });
     });
 
     app.get('/ready', (req, res) => {
-      const dbStatus = this.db?.getStatus?.() || { isDegraded: true, connectionType: 'none' };
-      const isReady = this.isReady() && !dbStatus.isDegraded;
-
-      const metrics = {
-        guildCount: this.guilds?.cache?.size ?? 0,
-        commandCount: this.commands?.size ?? 0,
-        database: {
-          mode: dbStatus.connectionType,
-          degraded: dbStatus.isDegraded,
-          degradedReason: dbStatus.degradedReason ?? null,
-        },
-        schemaVersion: EXPECTED_SCHEMA_VERSION,
-        schemaLabel: EXPECTED_SCHEMA_LABEL,
-      };
-
-      if (isReady) {
-        return res.status(200).json({
-          ready: true,
-          message: 'Bot is ready',
-          metrics,
-        });
-      }
-
-      res.status(503).json({
-        ready: false,
-        reason: !this.isReady() ? 'Bot not Ready' : 'Database degraded',
-        metrics,
-      });
+      const dbStatus = this.db?.getStatus?.() || { isDegraded: true };
+      const ready = this.isReady() && !dbStatus.isDegraded;
+      return res.status(ready ? 200 : 503).json({ ready });
     });
 
     app.get('/', (req, res) => {
-      res.status(200).json({ 
-        message: 'TitanBot System Online',
-        version: pkg.version,
-        timestamp: new Date().toISOString()
-      });
+      res.status(200).type('html').send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <meta name="description" content="BoberBot — Discord bot for BoberBuilders.">
+  <title>BoberBot | BoberBuilders</title>
+  <style>
+    *{box-sizing:border-box}
+    body{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px;color:#edf2ff;background:radial-gradient(ellipse at 50% 0%,#172b50 0,#0b1222 48%,#080d18 100%);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{text-align:center}
+    h1{margin:0;font-size:clamp(42px,8vw,68px);letter-spacing:-2px}
+    p{margin:14px 0 0;color:#a7b5ce;font-size:clamp(16px,3vw,19px);line-height:1.6}
+  </style>
+</head>
+<body><main><h1>BoberBot</h1><p>Discord bot for BoberBuilders.</p></main></body>
+</html>`);
     });
 
     const startServer = (port, attempt = 0) => {
