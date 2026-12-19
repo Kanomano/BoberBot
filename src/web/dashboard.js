@@ -577,6 +577,11 @@ export function createDashboardRouter(client) {
         return redirectToGuild(res, access.guild.id, 'running');
       }
       ACTION_TIMESTAMPS.set(throttleKey, Date.now());
+      while (ACTION_TIMESTAMPS.size > 5000) {
+        const oldestKey = ACTION_TIMESTAMPS.keys().next().value;
+        if (!oldestKey) break;
+        ACTION_TIMESTAMPS.delete(oldestKey);
+      }
 
       const result = await operation(access.guild);
       return redirectToGuild(res, access.guild.id, result || 'failed');
