@@ -49,7 +49,6 @@ function renderVerificationPage(siteKey, token, state) {
     '<script>',
     '(function(){',
     'const token=' + scriptToken + ';',
-    'const sitekey=' + scriptSiteKey + ';',
     'const initial=' + initialState + ';',
     "const captchaStep=document.getElementById('captchaStep');",
     "const codeStep=document.getElementById('codeStep');",
