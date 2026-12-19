@@ -97,7 +97,7 @@ class TitanBot extends Client {
   startWebServer() {
     const app = express();
     app.use(createVerificationRouter(this));
-    const configuredPort = Number(this.config.api?.port || process.env.PORT || 3000);
+    const configuredPort = Number(process.env.SERVER_PORT || process.env.PORT || this.config.api?.port || 3000);
     const maxPortRetryAttempts = Number(process.env.PORT_RETRY_ATTEMPTS || 5);
     const host = process.env.WEB_HOST || '0.0.0.0';
     const corsOrigin = this.config.api?.cors?.origin || '*';
