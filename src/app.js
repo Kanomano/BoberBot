@@ -148,6 +148,11 @@ class TitanBot extends Client {
           if (recent.length) requestCounts.set(key, recent);
           else requestCounts.delete(key);
         }
+        while (requestCounts.size > 5000) {
+          const oldestKey = requestCounts.keys().next().value;
+          if (!oldestKey) break;
+          requestCounts.delete(oldestKey);
+        }
       }
 
       next();
