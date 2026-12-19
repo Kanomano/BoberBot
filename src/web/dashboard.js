@@ -198,7 +198,7 @@ function renderServerDashboard(session, guild, config, scan, noticeKey) {
   const verifiedRoleObject = verifiedRole ? guild.roles.cache.get(verifiedRole) : null;
   const unverifiedRoleObject = verification.unverifiedRoleId ? guild.roles.cache.get(verification.unverifiedRoleId) : null;
   const statusClass = !configured ? '' : enabled ? 'active' : 'paused';
-  const scan = scan || null;
+  scan = scan || null;
 
   const scanCard = scan
     ? '<div class="grid">' +
