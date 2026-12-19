@@ -187,12 +187,12 @@ class TitanBot extends Client {
 
     app.get('/', (req, res) => {
       res.status(200).type('html').send(`<!doctype html>
-<html lang="en">
+<html lang="pl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080d18">
-  <meta name="description" content="BoberBot — Discord bot for BoberBuilders.">
+  <meta name="description" content="BoberBot — bot Discord serwera BoberBuilders.">
   <title>BoberBot | BoberBuilders</title>
   <style>
     *{box-sizing:border-box}
@@ -202,7 +202,7 @@ class TitanBot extends Client {
     p{margin:14px 0 0;color:#a7b5ce;font-size:clamp(16px,3vw,19px);line-height:1.6}
   </style>
 </head>
-<body><main><h1>BoberBot</h1><p>Discord bot for BoberBuilders.</p></main></body>
+<body><main><h1>BoberBot</h1><p>Bot Discord serwera BoberBuilders.</p></main></body>
 </html>`);
     });
 
