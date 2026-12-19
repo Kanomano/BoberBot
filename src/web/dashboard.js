@@ -342,7 +342,7 @@ export function createDashboardRouter(client) {
 
     try {
       const guild = client.guilds.cache.get(selected.id) || await client.guilds.fetch(selected.id);
-      const member = await guild.members.fetch(session.user.id).catch(() => null);
+      const member = await guild.members.fetch({ user: session.user.id, force: true }).catch(() => null);
       const isServerOwner = guild.ownerId === session.user.id;
       const isServerAdmin = Boolean(member && (
         member.permissions.has(PermissionFlagsBits.Administrator) ||
