@@ -255,7 +255,7 @@ export default {
     } catch (error) {
       logger.error('verify-auto-setup failed', { guildId: interaction.guild.id, userId: interaction.user.id, error: error.message });
       await InteractionHelper.safeEditReply(interaction, {
-        content: 'Setup could not be completed: ' + String(error.message || error).slice(0, 1200),
+        content: 'Setup could not be completed. Check the bot permissions and server configuration, then try again.',
         components: [],
       });
     }
