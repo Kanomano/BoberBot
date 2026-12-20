@@ -1,6 +1,5 @@
 import { SlashCommandBuilder, EmbedBuilder, MessageFlags } from 'discord.js';
 import { logger } from '../../utils/logger.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getLeaderboard, getLevelingConfig, getXpForLevel } from '../../services/leveling/leveling.js';
 
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -30,44 +29,47 @@ export default {
 
     const leaderboard = await getLeaderboard(client, interaction.guildId, 10);
 
-    if (leaderboard.length === 0) {
-      throw new TitanBotError(
-        'No leaderboard data found',
-        ErrorTypes.DATABASE,
-        'No level data found yet. Start chatting to gain XP!'
-      );
-    }
-
     const embed = new EmbedBuilder()
       .setTitle('Level Leaderboard')
       .setColor('#2ecc71')
-      .setDescription("Top 10 most active members in this server:")
+      .setDescription(
+        leaderboard.length === 0
+          ? 'No one has earned XP yet. Send a message to get on the leaderboard!'
+          : 'Top 10 most active members in this server:'
+      )
       .setTimestamp();
 
-    const leaderboardText = await Promise.all(
-      leaderboard.map(async (user, index) => {
-        try {
-          const member = await interaction.guild.members.fetch(user.userId).catch(() => null);
-          const userMention = member?.user.toString() || `<@${user.userId}>`;
-          const xpForNextLevel = getXpForLevel(user.level + 1);
+    if (leaderboard.length > 0) {
+      const leaderboardText = await Promise.all(
+        leaderboard.map(async (user, index) => {
+          try {
+            const member = await interaction.guild.members.fetch(user.userId).catch(() => null);
+            const userMention = member?.user.toString() || `<@${user.userId}>`;
+            const xpForNextLevel = getXpForLevel(user.level + 1);
 
-          let rankPrefix = `${index + 1}.`;
-          if (index === 0) rankPrefix = '🥇';
-          else if (index === 1) rankPrefix = '🥈';
-          else if (index === 2) rankPrefix = '🥉';
-          else rankPrefix = `**${index + 1}.**`;
+            let rankPrefix = `${index + 1}.`;
+            if (index === 0) rankPrefix = '🥇';
+            else if (index === 1) rankPrefix = '🥈';
+            else if (index === 2) rankPrefix = '🥉';
+            else rankPrefix = `**${index + 1}.**`;
 
-          return `${rankPrefix} ${userMention} - Level ${user.level} (${user.xp}/${xpForNextLevel} XP)`;
-        } catch {
-          return `**${index + 1}.** Error loading user ${user.userId}`;
-        }
-      })
-    );
+            return `${rankPrefix} ${userMention} - Level ${user.level} (${user.xp}/${xpForNextLevel} XP)`;
+          } catch {
+            return `**${index + 1}.** Error loading user ${user.userId}`;
+          }
+        })
+      );
 
-    embed.addFields({
-      name: 'Rankings',
-      value: leaderboardText.join('\n')
-    });
+      embed.addFields({
+        name: 'Rankings',
+        value: leaderboardText.join('\n')
+      });
+    } else {
+      embed.addFields({
+        name: 'Rankings',
+        value: 'No level data yet. Start chatting to earn XP!'
+      });
+    }
 
     await InteractionHelper.safeEditReply(interaction, { embeds: [embed] });
     logger.debug(`Leaderboard displayed for guild ${interaction.guildId}`);
