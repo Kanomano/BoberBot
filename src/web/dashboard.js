@@ -768,8 +768,13 @@ function trustedPostOrigin(req) {
       }
     }
 
-    const origin = req.get('origin');
-    if (origin) {
+    const rawOrigin = req.get('origin');
+    const origin = typeof rawOrigin === 'string' ? rawOrigin.trim() : '';
+
+    // Browsers may send the literal Origin value "null" for opaque origins.
+    // Treat that value like an unavailable Origin header, not as a trusted
+    // origin. The request must still pass the per-session CSRF token check.
+    if (origin && origin.toLowerCase() !== 'null') {
       const parsedOrigin = new URL(origin);
       return parsedOrigin.protocol === 'https:' && allowedOrigins.has(parsedOrigin.origin);
     }
@@ -780,8 +785,8 @@ function trustedPostOrigin(req) {
       return parsedReferer.protocol === 'https:' && allowedOrigins.has(parsedReferer.origin);
     }
 
-    // Some privacy-focused clients omit both headers. The per-session,
-    // cryptographically random form token is still required below.
+    // If Origin is absent/opaque and Referer is absent, rely on the
+    // cryptographically random, session-bound CSRF token checked below.
     return true;
   } catch {
     return false;
