@@ -40,25 +40,19 @@ export default {
       .setTimestamp();
 
     if (leaderboard.length > 0) {
-      const leaderboardText = await Promise.all(
-        leaderboard.map(async (user, index) => {
-          try {
-            const member = await interaction.guild.members.fetch(user.userId).catch(() => null);
-            const userMention = member?.user.toString() || `<@${user.userId}>`;
-            const xpForNextLevel = getXpForLevel(user.level + 1);
+      const leaderboardText = leaderboard.map((user, index) => {
+        // Discord mentions render names without fetching member data.
+        const userMention = `<@${user.userId}>`;
+        const xpForNextLevel = getXpForLevel(Math.min(user.level + 1, 1000));
 
-            let rankPrefix = `${index + 1}.`;
-            if (index === 0) rankPrefix = '🥇';
-            else if (index === 1) rankPrefix = '🥈';
-            else if (index === 2) rankPrefix = '🥉';
-            else rankPrefix = `**${index + 1}.**`;
+        let rankPrefix = `${index + 1}.`;
+        if (index === 0) rankPrefix = '🥇';
+        else if (index === 1) rankPrefix = '🥈';
+        else if (index === 2) rankPrefix = '🥉';
+        else rankPrefix = `**${index + 1}.**`;
 
-            return `${rankPrefix} ${userMention} - Level ${user.level} (${user.xp}/${xpForNextLevel} XP)`;
-          } catch {
-            return `**${index + 1}.** Error loading user ${user.userId}`;
-          }
-        })
-      );
+        return `${rankPrefix} ${userMention} - Level ${user.level} (${user.xp}/${xpForNextLevel} XP)`;
+      });
 
       embed.addFields({
         name: 'Rankings',
