@@ -5,7 +5,7 @@ import { logger } from '../../utils/logger.js';
 import { getGuildConfig, setGuildConfig } from '../config/guildConfig.js';
 import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { addXp } from './xpSystem.js';
-import { getUserLevelKey } from '../../utils/database/keys.js';
+import { getUserLevelKey, getUserLevelPrefix } from '../../utils/database/keys.js';
 
 const BASE_XP = 100;
 const XP_MULTIPLIER = 1.5;
@@ -58,7 +58,6 @@ export function calculateTotalXp(level, currentXp = 0) {
 
 export async function getLeaderboard(client, guildId, limit = 10) {
   try {
-    
     if (!guildId || typeof guildId !== 'string') {
       throw new TitanBotError(
         'Invalid guild ID',
@@ -68,7 +67,7 @@ export async function getLeaderboard(client, guildId, limit = 10) {
     }
 
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-      limit = Math.min(Math.max(limit, 1), 100);
+      limit = Math.min(Math.max(Number(limit) || 10, 1), 100);
     }
 
     const guild = client.guilds.cache.get(guildId);
@@ -76,43 +75,64 @@ export async function getLeaderboard(client, guildId, limit = 10) {
       logger.warn(`Guild ${guildId} not found in cache`);
       return [];
     }
-    
-    const members = await guild.members.fetch().catch(error => {
-      logger.error(`Failed to fetch members for guild ${guildId}:`, error);
-      return new Map();
-    });
+
+    if (!client.db || typeof client.db.list !== 'function') {
+      throw new Error('Database key listing is unavailable');
+    }
+
+    // Read only users who have stored leveling records. Do not request the
+    // guild member list from Discord Gateway (opcode 8).
+    const prefix = getUserLevelPrefix(guildId);
+    const keys = await client.db.list(prefix);
+    const userIds = [...new Set(
+      (Array.isArray(keys) ? keys : [])
+        .filter((key) => typeof key === 'string' && key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length))
+        .filter((userId) => /^\\d{15,22}$/.test(userId))
+    )];
 
     const leaderboard = [];
-    
-    for (const [userId, member] of members) {
-      if (member.user.bot) continue;
-      
-      const data = await getUserLevelData(client, guildId, userId);
-      if (data && (data.totalXp > 0 || data.xp > 0 || data.level > 0)) {
-        // Older level records may contain current XP/level but no totalXp field.
-        // Derive the cumulative value so those members remain ranked correctly.
+    const batchSize = 25;
+
+    // Bound concurrent file/database reads so large servers do not create
+    // an unbounded burst of storage operations.
+    for (let offset = 0; offset < userIds.length; offset += batchSize) {
+      const batch = userIds.slice(offset, offset + batchSize);
+      const entries = await Promise.all(batch.map(async (userId) => {
+        const data = await getUserLevelData(client, guildId, userId);
+        if (!data || (data.totalXp <= 0 && data.xp <= 0 && data.level <= 0)) {
+          return null;
+        }
+
+        // Older records may not contain totalXp. Derive it from level + XP.
         const totalXp = data.totalXp > 0
           ? data.totalXp
           : calculateTotalXp(data.level, data.xp);
+        const cachedUser = client.users?.cache?.get(userId);
 
-        leaderboard.push({
+        // Message XP is never awarded to bots. Exclude bots only when they are
+        // already known in cache; never fetch users just to build the ranking.
+        if (cachedUser?.bot) return null;
+
+        return {
           userId,
-          username: member.user.username,
-          discriminator: member.user.discriminator,
+          username: cachedUser?.username || `User ${userId}`,
+          discriminator: cachedUser?.discriminator || '0',
           ...data,
           totalXp
-        });
-      }
+        };
+      }));
+
+      leaderboard.push(...entries.filter(Boolean));
     }
-    
+
     leaderboard.sort((a, b) => b.totalXp - a.totalXp);
-    
+
     leaderboard.forEach((entry, index) => {
       entry.rank = index + 1;
     });
-    
+
     return leaderboard.slice(0, limit);
-    
   } catch (error) {
     logger.error('Error getting leaderboard:', error);
     if (error instanceof TitanBotError) throw error;
