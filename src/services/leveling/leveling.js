@@ -88,7 +88,7 @@ export async function getLeaderboard(client, guildId, limit = 10) {
       (Array.isArray(keys) ? keys : [])
         .filter((key) => typeof key === 'string' && key.startsWith(prefix))
         .map((key) => key.slice(prefix.length))
-        .filter((userId) => /^\\d{15,22}$/.test(userId))
+        .filter((userId) => /^\d{15,22}$/.test(userId))
     )];
 
     const leaderboard = [];
