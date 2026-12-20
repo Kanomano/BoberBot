@@ -88,12 +88,19 @@ export async function getLeaderboard(client, guildId, limit = 10) {
       if (member.user.bot) continue;
       
       const data = await getUserLevelData(client, guildId, userId);
-      if (data && (data.totalXp > 0 || data.level > 0)) {
+      if (data && (data.totalXp > 0 || data.xp > 0 || data.level > 0)) {
+        // Older level records may contain current XP/level but no totalXp field.
+        // Derive the cumulative value so those members remain ranked correctly.
+        const totalXp = data.totalXp > 0
+          ? data.totalXp
+          : calculateTotalXp(data.level, data.xp);
+
         leaderboard.push({
           userId,
           username: member.user.username,
           discriminator: member.user.discriminator,
-          ...data
+          ...data,
+          totalXp
         });
       }
     }
